@@ -4,7 +4,7 @@ from datetime import date, datetime
 from enum import Enum
 from typing import Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class UserRole(str, Enum):
@@ -34,18 +34,9 @@ class ClaimStatus(str, Enum):
 
 
 class InputModel(BaseModel):
-    """拒絕未定義欄位，避免拼錯欄位時資料被默默忽略。"""
+    """拒絕未定義欄位，避免拼錯欄位或偷塞內部欄位時被默默忽略。"""
 
-    class Config:
-        extra = "forbid"
-
-
-class UserCreate(InputModel):
-    username: str = Field(..., min_length=3, max_length=50)
-    password: str = Field(..., min_length=8, max_length=128)
-    display_name: str = Field(..., min_length=1, max_length=80)
-    role: UserRole = UserRole.RESIDENT
-    unit: Optional[str] = Field(None, max_length=40)
+    model_config = ConfigDict(extra="forbid")
 
 
 class UserRecord(BaseModel):
@@ -72,42 +63,44 @@ class UserResponse(BaseModel):
 
 
 class ItemCreate(InputModel):
-    """新增物品輸入；found_date 必填，驗證答案只供內部認領比對。"""
+    """前端上架輸入；reporter_id、status、wrong_count 一律由後端控制。"""
 
     name: str = Field(..., min_length=1, max_length=120)
     category: ItemCategory
     description: str = Field(..., min_length=1, max_length=2000)
     location: str = Field(..., min_length=1, max_length=200)
-    reporter_id: Optional[int] = Field(None, gt=0)
     verification_question: Optional[str] = Field(None, max_length=300)
     verification_answer: Optional[str] = Field(None, max_length=300)
-    status: ItemStatus = ItemStatus.STORED
     found_date: date
-    wrong_count: int = Field(0, ge=0)
     image_url: Optional[str] = Field(None, max_length=1000)
 
 
-class ItemUpdateFields(InputModel):
+class ItemInsert(ItemCreate):
+    """service / main.py 寫入 storage.create_item() 使用的內部格式。"""
+
+    reporter_id: Optional[int] = Field(None, gt=0)
+    status: ItemStatus = ItemStatus.STORED
+    wrong_count: int = Field(0, ge=0)
+
+
+class ItemPatch(InputModel):
+    """一般修改 API 使用；不開放修改 reporter_id、status、wrong_count。"""
+
     name: Optional[str] = Field(None, min_length=1, max_length=120)
     category: Optional[ItemCategory] = None
     description: Optional[str] = Field(None, min_length=1, max_length=2000)
     location: Optional[str] = Field(None, min_length=1, max_length=200)
-    reporter_id: Optional[int] = Field(None, gt=0)
     verification_question: Optional[str] = Field(None, max_length=300)
     verification_answer: Optional[str] = Field(None, max_length=300)
     found_date: Optional[date] = None
-    wrong_count: Optional[int] = Field(None, ge=0)
     image_url: Optional[str] = Field(None, max_length=1000)
 
 
-class ItemPatch(ItemUpdateFields):
-    """一般修改 API 使用；狀態異動必須走 service.change_status。"""
-
-
-class ItemUpdate(ItemUpdateFields):
-    """service/storage 使用的更新格式，允許寫入已判定的新狀態。"""
+class ItemUpdate(ItemPatch):
+    """service / storage 內部更新格式，允許寫入已判定的狀態與答錯次數。"""
 
     status: Optional[ItemStatus] = None
+    wrong_count: Optional[int] = Field(None, ge=0)
 
 
 class ItemRecord(BaseModel):
@@ -144,14 +137,16 @@ class ItemResponse(BaseModel):
     updated_at: datetime
     found_date: date
     image_url: Optional[str] = None
+    keep_days: Optional[int] = None
+    days_left: Optional[int] = None
 
 
 class ClaimSubmission(InputModel):
-    """前端認領表單；登入者 ID 由 API 從 session 取得，不由前端提供。"""
+    """前端認領表單；登入者 ID 由 API 從 token 取得，不由前端提供。"""
 
     verification_answer: Optional[str] = Field(None, max_length=300)
     lost_date: Optional[date] = None
-    detail: Optional[str] = Field(None, max_length=1000)
+    detail: Optional[str] = Field(None, max_length=500)
 
 
 class ClaimCreate(InputModel):
@@ -164,7 +159,7 @@ class ClaimCreate(InputModel):
 
 
 class ClaimRecord(BaseModel):
-    """內部認領紀錄；note 和驗證答案不可公開給一般住戶。"""
+    """內部認領紀錄；note 和驗證答案僅供管理員查詢。"""
 
     id: int
     item_id: int

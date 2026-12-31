@@ -4,6 +4,7 @@ import hashlib
 import os
 import secrets
 import sqlite3
+import unicodedata
 from contextlib import contextmanager
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -16,20 +17,15 @@ from models import (
     ActionLogRecord,
     ClaimCreate,
     ClaimRecord,
-    ClaimResponse,
     ClaimStatus,
     ItemCategory,
-    ItemCreate,
+    ItemInsert,
     ItemRecord,
-    ItemResponse,
     ItemStatus,
     ItemUpdate,
-    UserCreate,
     UserRecord,
-    UserResponse,
     UserRole,
 )
-
 
 DATABASE_PATH = Path(
     os.environ.get(
@@ -57,16 +53,11 @@ def _hash_password(password: str, salt: Optional[bytes] = None) -> str:
     digest = hashlib.pbkdf2_hmac(
         "sha256", password.encode("utf-8"), salt, _PASSWORD_ITERATIONS
     )
-    return "{}${}${}${}".format(
-        "pbkdf2_sha256",
-        _PASSWORD_ITERATIONS,
-        salt.hex(),
-        digest.hex(),
-    )
+    return f"pbkdf2_sha256${_PASSWORD_ITERATIONS}${salt.hex()}${digest.hex()}"
 
 
 def verify_password(password: str, password_hash: str) -> bool:
-    """驗證登入密碼，使用常數時間比較避免直接比較雜湊字串。"""
+    """驗證登入密碼，使用常數時間比較。"""
     try:
         algorithm, iterations, salt_hex, digest_hex = password_hash.split("$", 3)
         if algorithm != "pbkdf2_sha256":
@@ -84,10 +75,10 @@ def verify_password(password: str, password_hash: str) -> bool:
 
 
 def hash_answer(answer: str) -> str:
-    """產生可重現的答案雜湊；僅 document 類別使用，供 service 比對。"""
-    normalized = answer.strip()
+    """產生可重現的答案雜湊；僅 document 類別使用，正規化方式與 service.py 一致。"""
+    normalized = unicodedata.normalize("NFKC", str(answer or "")).strip().upper()
     digest = hashlib.sha256(normalized.encode("utf-8")).hexdigest()
-    return "sha256${}".format(digest)
+    return f"sha256${digest}"
 
 
 def _hash_document_answer(category: str, answer: Optional[str]) -> Optional[str]:
@@ -97,124 +88,12 @@ def _hash_document_answer(category: str, answer: Optional[str]) -> Optional[str]
     return answer
 
 
-def _create_items_table(connection: sqlite3.Connection, table_name: str) -> None:
-    connection.execute(
-        """
-        CREATE TABLE {} (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            name TEXT NOT NULL,
-            category TEXT NOT NULL CHECK (category IN ('document', 'valuable', 'misc')),
-            description TEXT NOT NULL,
-            location TEXT NOT NULL,
-            reporter_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
-            verification_question TEXT,
-            verification_answer TEXT,
-            status TEXT NOT NULL CHECK (
-                status IN (
-                    'stored', 'pending_review', 'pending_pickup', 'locked',
-                    'claimed', 'closed'
-                )
-            ),
-            created_at TEXT NOT NULL,
-            updated_at TEXT NOT NULL,
-            found_date TEXT NOT NULL,
-            wrong_count INTEGER NOT NULL DEFAULT 0 CHECK (wrong_count >= 0),
-            image_url TEXT
-        )
-        """.format(table_name)
-    )
-
-
-def _migrate_items(connection: sqlite3.Connection) -> None:
-    schema = connection.execute(
-        "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'items'"
-    ).fetchone()[0].lower()
-    columns = {
-        row["name"] for row in connection.execute("PRAGMA table_info(items)").fetchall()
-    }
-    if "'pending_pickup'" in schema and "'locked'" in schema:
-        if "found_date" not in columns:
-            connection.execute("ALTER TABLE items ADD COLUMN found_date TEXT")
-        if "wrong_count" not in columns:
-            connection.execute(
-                "ALTER TABLE items ADD COLUMN wrong_count INTEGER NOT NULL DEFAULT 0"
-            )
-        if "image_url" not in columns:
-            connection.execute("ALTER TABLE items ADD COLUMN image_url TEXT")
-        connection.execute(
-            """
-            UPDATE items
-            SET found_date = substr(created_at, 1, 10)
-            WHERE found_date IS NULL OR found_date = ''
-            """
-        )
-        connection.execute("UPDATE items SET wrong_count = 0 WHERE wrong_count IS NULL")
-        answer_rows = connection.execute(
-            """
-            SELECT id, category, verification_answer FROM items
-            WHERE category = ? AND verification_answer IS NOT NULL
-            """,
-            (ItemCategory.DOCUMENT.value,),
-        ).fetchall()
-        for row in answer_rows:
-            answer = _hash_document_answer(row["category"], row["verification_answer"])
-            if answer != row["verification_answer"]:
-                connection.execute(
-                    "UPDATE items SET verification_answer = ? WHERE id = ?",
-                    (answer, row["id"]),
-                )
-        return
-
-    old_rows = connection.execute("SELECT * FROM items").fetchall()
-    connection.execute("DROP TABLE IF EXISTS items_new")
-    _create_items_table(connection, "items_new")
-    for row in old_rows:
-        item = dict(row)
-        category = item.get("category", ItemCategory.MISC.value)
-        category = {
-            "id_card": ItemCategory.DOCUMENT.value,
-            "general": ItemCategory.MISC.value,
-        }.get(category, category)
-        status = item.get("status", ItemStatus.STORED.value)
-        status = {"handed_over": ItemStatus.CLOSED.value}.get(status, status)
-        created_at = item.get("created_at") or _now()
-        answer = _hash_document_answer(category, item.get("verification_answer"))
-        connection.execute(
-            """
-            INSERT INTO items_new (
-                id, name, category, description, location, reporter_id,
-                verification_question, verification_answer, status,
-                created_at, updated_at, found_date, wrong_count, image_url
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            (
-                item.get("id"),
-                item.get("name", ""),
-                category,
-                item.get("description", ""),
-                item.get("location", ""),
-                item.get("reporter_id"),
-                item.get("verification_question"),
-                answer,
-                status,
-                created_at,
-                item.get("updated_at") or created_at,
-                item.get("found_date") or created_at[:10],
-                item.get("wrong_count", 0),
-                item.get("image_url"),
-            ),
-        )
-    connection.execute("DROP TABLE items")
-    connection.execute("ALTER TABLE items_new RENAME TO items")
-
-
-def _ensure_database() -> None:
-    """建立資料表；只有全新資料庫才建立預設帳號及示範物品。"""
+def init_db() -> None:
+    """建立 SQLite 資料表與索引；全新資料庫時寫入預設帳號與示範資料。"""
     DATABASE_PATH.parent.mkdir(parents=True, exist_ok=True)
     with sqlite3.connect(str(DATABASE_PATH), timeout=10) as connection:
         connection.row_factory = sqlite3.Row
-        # 舊 items 表需要重建 CHECK 條件；關閉 FK 僅限這段遷移交易。
-        connection.execute("PRAGMA foreign_keys = OFF")
+        connection.execute("PRAGMA foreign_keys = ON")
         connection.executescript(
             """
             CREATE TABLE IF NOT EXISTS users (
@@ -265,123 +144,112 @@ def _ensure_database() -> None:
                 detail TEXT,
                 created_at TEXT NOT NULL
             );
-            CREATE TABLE IF NOT EXISTS app_meta (
-                key TEXT PRIMARY KEY,
-                value TEXT NOT NULL
-            );
+            CREATE INDEX IF NOT EXISTS ix_items_status ON items(status);
+            CREATE INDEX IF NOT EXISTS ix_items_category ON items(category);
             CREATE INDEX IF NOT EXISTS ix_claims_item_id ON claims(item_id);
             """
         )
-        user_columns = {
-            row["name"] for row in connection.execute("PRAGMA table_info(users)").fetchall()
-        }
-        if "unit" not in user_columns:
-            connection.execute("ALTER TABLE users ADD COLUMN unit TEXT")
-        _migrate_items(connection)
-        connection.commit()
-        connection.execute("PRAGMA foreign_keys = ON")
-        connection.execute("CREATE INDEX IF NOT EXISTS ix_items_status ON items(status)")
-        connection.execute("CREATE INDEX IF NOT EXISTS ix_items_category ON items(category)")
-        now = _now()
-        demo_users = [
-            ("admin", "系統管理員", UserRole.ADMIN.value, None),
-            ("a501", "A501 住戶", UserRole.RESIDENT.value, "A501"),
-            ("b302", "B302 住戶", UserRole.RESIDENT.value, "B302"),
-        ]
-        seeded = connection.execute(
-            "SELECT value FROM app_meta WHERE key = 'demo_credentials_v1'"
-        ).fetchone()
-        for username, display_name, role, unit in demo_users:
-            existing = connection.execute(
-                "SELECT id FROM users WHERE username = ?", (username,)
-            ).fetchone()
-            if existing is None or seeded is None:
-                password_hash = _hash_password(DEMO_CREDENTIALS[username]["password"])
-                if seeded is None:
-                    connection.execute(
-                        """
-                        INSERT INTO users (
-                            username, password_hash, display_name, role, created_at, unit
-                        ) VALUES (?, ?, ?, ?, ?, ?)
-                        ON CONFLICT(username) DO UPDATE SET
-                            password_hash = excluded.password_hash,
-                            display_name = excluded.display_name,
-                            role = excluded.role,
-                            unit = excluded.unit
-                        """,
-                        (username, password_hash, display_name, role, now, unit),
-                    )
-                else:
-                    connection.execute(
-                        """
-                        INSERT INTO users (
-                            username, password_hash, display_name, role, created_at, unit
-                        ) VALUES (?, ?, ?, ?, ?, ?)
-                        """,
-                        (username, password_hash, display_name, role, now, unit),
-                    )
-        if seeded is None:
-            connection.execute(
-                "INSERT INTO app_meta (key, value) VALUES ('demo_credentials_v1', '1')"
-            )
+
+        if connection.execute("SELECT COUNT(*) FROM users").fetchone()[0] == 0:
+            now = _now()
+            demo_users = [
+                ("admin", "系統管理員", UserRole.ADMIN.value, None),
+                ("a501", "A501 住戶", UserRole.RESIDENT.value, "A501"),
+                ("b302", "B302 住戶", UserRole.RESIDENT.value, "B302"),
+            ]
+            for username, display_name, role, unit in demo_users:
+                connection.execute(
+                    """
+                    INSERT INTO users (
+                        username, password_hash, display_name, role, created_at, unit
+                    ) VALUES (?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        username,
+                        _hash_password(DEMO_CREDENTIALS[username]["password"]),
+                        display_name,
+                        role,
+                        now,
+                        unit,
+                    ),
+                )
+
         if connection.execute("SELECT COUNT(*) FROM items").fetchone()[0] == 0:
-            resident_id = connection.execute(
+            a501_id = connection.execute(
                 "SELECT id FROM users WHERE username = 'a501'"
             ).fetchone()[0]
-            _seed_items(connection, resident_id)
+            b302_id = connection.execute(
+                "SELECT id FROM users WHERE username = 'b302'"
+            ).fetchone()[0]
+            _seed_items(connection, a501_id, b302_id)
 
 
-def _seed_items(connection: sqlite3.Connection, reporter_id: int) -> None:
-    """放入涵蓋三種分類及多種狀態的展示資料。"""
+def _seed_items(
+    connection: sqlite3.Connection, a501_id: int, b302_id: int
+) -> None:
+    """放入涵蓋三種分類及多種狀態的展示資料，並補上對應的示範認領紀錄。"""
+    today = date.today()
+    now = _now()
+    # (名稱, 分類, 描述, 地點, 驗證問題, 驗證答案, 狀態, 拾獲幾天前, 錯次, 認領者, 認領狀態, 認領備註)
     examples = [
-        ("黑色摺疊傘", "misc", "黑色三折傘，傘柄有小貼紙。", "一樓大廳", "傘柄貼紙是什麼顏色？", "藍色", "stored", 1, 0),
-        ("透明長傘", "misc", "透明直傘，白色握把。", "B1 停車場", None, None, "stored", 2, 0),
-        ("悠遊卡", "document", "藍色卡套內有一張悠遊卡。", "電梯旁信箱區", "卡片末四碼？", "1234", "stored", 3, 0),
-        ("學生證", "document", "校名為範例大學，卡片置於透明套內。", "社區交誼廳", "學號末四碼？", "9012", "pending_review", 5, 0),
-        ("銀色鑰匙圈", "valuable", "附有兩把鑰匙及圓形金屬吊飾。", "管理室前", None, None, "stored", 4, 0),
-        ("兒童水壺", "misc", "黃色水壺，側邊有姓名貼紙。", "遊戲室", "水壺的主要顏色？", "黃色", "pending_pickup", 8, 0),
-        ("無線耳機盒", "valuable", "白色充電盒，未見耳機。", "健身房", "盒子品牌？", "範例牌", "locked", 12, 3),
-        ("深藍色雨衣", "misc", "成人尺寸，收納在透明袋中。", "A 棟一樓", None, None, "stored", 14, 0),
-        ("眼鏡", "valuable", "黑色細框眼鏡，放在硬殼眼鏡盒內。", "閱覽室", "眼鏡盒內側有什麼字？", "ABC", "claimed", 18, 0),
-        ("卡片套", "document", "棕色皮革卡片套，內有數張卡片。", "垃圾分類室外", "卡片末四碼？", "5678", "closed", 20, 0),
+        ("黑色摺疊傘", "misc", "黑色三折傘，傘柄有小貼紙。", "一樓大廳", "傘柄貼紙是什麼顏色？", "藍色", "stored", 1, 0, None, None, None),
+        ("透明長傘", "misc", "透明直傘，白色握把。", "B1 停車場", None, None, "stored", 2, 0, None, None, None),
+        ("悠遊卡", "document", "藍色卡套內有一張悠遊卡。", "電梯旁信箱區", "卡片末四碼？", "1234", "stored", 3, 0, None, None, None),
+        ("學生證", "document", "校名為範例大學，卡片置於透明套內。", "社區交誼廳", "學號末四碼？", "9012", "pending_pickup", 5, 0, b302_id, "pending", f"遺失日：{(today - timedelta(days=6)).isoformat()}"),
+        ("銀色鑰匙圈", "valuable", "附有兩把鑰匙及圓形金屬吊飾。", "管理室前", None, None, "stored", 4, 0, None, None, None),
+        ("兒童水壺", "misc", "黃色水壺，側邊有姓名貼紙。", "遊戲室", "水壺的主要顏色？", "黃色", "pending_pickup", 8, 0, a501_id, "pending", f"遺失日：{(today - timedelta(days=9)).isoformat()}"),
+        ("健保卡", "document", "健保卡一張，無保護套。", "健身房", "卡號末四碼？", "3456", "locked", 12, 3, None, None, None),
+        ("深藍色雨衣", "misc", "成人尺寸，收納在透明袋中。", "A 棟一樓", None, None, "stored", 14, 0, None, None, None),
+        ("眼鏡", "valuable", "黑色細框眼鏡，放在硬殼眼鏡盒內。", "閱覽室", "眼鏡盒內側有什麼字？", "ABC", "claimed", 18, 0, b302_id, "approved", f"遺失日：{(today - timedelta(days=19)).isoformat()}；特徵：盒內印有 ABC"),
+        ("卡片套", "document", "棕色皮革卡片套，內有數張卡片。", "垃圾分類室外", "卡片末四碼？", "5678", "closed", 20, 0, None, None, None),
     ]
-    connection.executemany(
-        """
-        INSERT INTO items (
-            name, category, description, location, reporter_id,
-            verification_question, verification_answer, status, created_at,
-            updated_at, found_date, wrong_count, image_url
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
-        """,
-        [
+    for (
+        name, category, description, location, question, answer,
+        status, days_ago, wrong_count, claimant_id, claim_status, claim_note,
+    ) in examples:
+        cursor = connection.execute(
+            """
+            INSERT INTO items (
+                name, category, description, location, reporter_id,
+                verification_question, verification_answer, status, created_at,
+                updated_at, found_date, wrong_count, image_url
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
+            """,
             (
                 name,
                 category,
                 description,
                 location,
-                reporter_id,
+                a501_id,
                 question,
                 _hash_document_answer(category, answer),
                 status,
-                _now(),
-                _now(),
-                (date.today() - timedelta(days=days_ago)).isoformat(),
+                now,
+                now,
+                (today - timedelta(days=days_ago)).isoformat(),
                 wrong_count,
+            ),
+        )
+        if claimant_id is not None and claim_status is not None:
+            connection.execute(
+                """
+                INSERT INTO claims (
+                    item_id, claimant_id, note, verification_answer, status, created_at, reviewed_at
+                ) VALUES (?, ?, ?, NULL, ?, ?, ?)
+                """,
+                (
+                    cursor.lastrowid,
+                    claimant_id,
+                    claim_note,
+                    claim_status,
+                    now,
+                    now if claim_status != ClaimStatus.PENDING.value else None,
+                ),
             )
-            for name, category, description, location, question, answer, status, days_ago, wrong_count in examples
-        ],
-    )
-
-
-def init_db() -> None:
-    """Create the SQLite schema and insert demo data on a fresh database."""
-    _ensure_database()
 
 
 @contextmanager
 def _connection() -> Generator[sqlite3.Connection, None, None]:
-    # 每次操作各用一個連線，並以連線 context manager 提交或回滾交易。
-    _ensure_database()
     connection = sqlite3.connect(str(DATABASE_PATH), timeout=10)
     connection.row_factory = sqlite3.Row
     connection.execute("PRAGMA foreign_keys = ON")
@@ -393,8 +261,8 @@ def _connection() -> Generator[sqlite3.Connection, None, None]:
 
 
 def _model_dict(model: BaseModel, exclude_unset: bool = False) -> Dict[str, Any]:
-    """轉成 SQLite 可存的字典，並將 Enum 值轉成字串。"""
-    data = model.dict(exclude_unset=exclude_unset)
+    """轉成 SQLite 可存的字典，並將 Enum / date 轉成字串。"""
+    data = model.model_dump(exclude_unset=exclude_unset)
     return {
         key: (
             value.value
@@ -408,10 +276,7 @@ def _model_dict(model: BaseModel, exclude_unset: bool = False) -> Dict[str, Any]
 
 
 def _record(model: Type[T], row: Optional[sqlite3.Row]) -> Optional[T]:
-    """把查詢結果轉成已驗證的內部 Pydantic 紀錄。"""
-    if row is None:
-        return None
-    return model(**dict(row))
+    return None if row is None else model(**dict(row))
 
 
 def _validate(model: Type[T], value: Any) -> T:
@@ -428,36 +293,6 @@ def get_user_by_username(username: str) -> Optional[UserRecord]:
     with _connection() as connection:
         row = connection.execute(
             "SELECT * FROM users WHERE username = ?", (username,)
-        ).fetchone()
-    return _record(UserRecord, row)
-
-
-def get_public_user(user_id: int) -> Optional[UserResponse]:
-    user = get_user(user_id)
-    if user is None:
-        return None
-    return UserResponse(**user.dict(exclude={"password_hash"}))
-
-
-def create_user(user: UserCreate) -> UserRecord:
-    user = _validate(UserCreate, user)
-    with _connection() as connection:
-        cursor = connection.execute(
-            """
-            INSERT INTO users (username, password_hash, display_name, role, created_at, unit)
-            VALUES (?, ?, ?, ?, ?, ?)
-            """,
-            (
-                user.username,
-                _hash_password(user.password),
-                user.display_name,
-                user.role.value,
-                _now(),
-                user.unit,
-            ),
-        )
-        row = connection.execute(
-            "SELECT * FROM users WHERE id = ?", (cursor.lastrowid,)
         ).fetchone()
     return _record(UserRecord, row)
 
@@ -486,34 +321,14 @@ def list_items(
 
 
 def get_item(item_id: int) -> Optional[ItemRecord]:
-    """取回供 C 使用的內部資料，包含不可公開的驗證答案。"""
+    """取回供 service.py 使用的內部資料，包含不可公開的驗證答案。"""
     with _connection() as connection:
         row = connection.execute("SELECT * FROM items WHERE id = ?", (item_id,)).fetchone()
     return _record(ItemRecord, row)
 
 
-def get_public_item(item_id: int) -> Optional[ItemResponse]:
-    """取回可安全回傳給前端的物品資料。"""
-    item = get_item(item_id)
-    if item is None:
-        return None
-    return ItemResponse(**item.dict(exclude={"verification_answer"}))
-
-
-def list_public_items(
-    category: Optional[ItemCategory] = None,
-    status: Optional[ItemStatus] = None,
-    include_closed: bool = True,
-) -> List[ItemResponse]:
-    """列出公開物品欄位；不把內部紀錄直接交給 API。"""
-    return [
-        ItemResponse(**item.dict(exclude={"verification_answer"}))
-        for item in list_items(category, status, include_closed)
-    ]
-
-
-def create_item(item: ItemCreate) -> ItemRecord:
-    item = _validate(ItemCreate, item)
+def create_item(item: ItemInsert) -> ItemRecord:
+    item = _validate(ItemInsert, item)
     data = _model_dict(item)
     data["verification_answer"] = _hash_document_answer(
         data["category"], data["verification_answer"]
@@ -525,7 +340,7 @@ def create_item(item: ItemCreate) -> ItemRecord:
     placeholders = ", ".join("?" for _ in columns)
     with _connection() as connection:
         cursor = connection.execute(
-            "INSERT INTO items ({}) VALUES ({})".format(", ".join(columns), placeholders),
+            f"INSERT INTO items ({', '.join(columns)}) VALUES ({placeholders})",
             [data[column] for column in columns],
         )
         row = connection.execute(
@@ -535,7 +350,7 @@ def create_item(item: ItemCreate) -> ItemRecord:
 
 
 def update_item(item_id: int, updates: ItemUpdate) -> Optional[ItemRecord]:
-    """只更新輸入中明確提供的欄位；狀態轉移規則由 service 層決定。"""
+    """只更新明確提供的欄位；狀態轉移規則由 service.py 決定。"""
     updates = _validate(ItemUpdate, updates)
     data = _model_dict(updates, exclude_unset=True)
     if not data:
@@ -551,10 +366,10 @@ def update_item(item_id: int, updates: ItemUpdate) -> Optional[ItemRecord]:
         answer = data.get("verification_answer", current.verification_answer)
         data["verification_answer"] = _hash_document_answer(category, answer)
     data["updated_at"] = _now()
-    assignments = ", ".join("{} = ?".format(key) for key in data)
+    assignments = ", ".join(f"{key} = ?" for key in data)
     with _connection() as connection:
         connection.execute(
-            "UPDATE items SET {} WHERE id = ?".format(assignments),
+            f"UPDATE items SET {assignments} WHERE id = ?",
             list(data.values()) + [item_id],
         )
         row = connection.execute("SELECT * FROM items WHERE id = ?", (item_id,)).fetchone()
@@ -568,7 +383,6 @@ def delete_item(item_id: int) -> bool:
 
 
 def create_claim(claim: ClaimCreate) -> ClaimRecord:
-    """保存服務層判斷後建立的認領資料；此函式不代替業務規則判斷。"""
     claim = _validate(ClaimCreate, claim)
     with _connection() as connection:
         cursor = connection.execute(
@@ -592,12 +406,6 @@ def create_claim(claim: ClaimCreate) -> ClaimRecord:
     return _record(ClaimRecord, row)
 
 
-def get_claim(claim_id: int) -> Optional[ClaimRecord]:
-    with _connection() as connection:
-        row = connection.execute("SELECT * FROM claims WHERE id = ?", (claim_id,)).fetchone()
-    return _record(ClaimRecord, row)
-
-
 def list_claims(item_id: Optional[int] = None) -> List[ClaimRecord]:
     with _connection() as connection:
         if item_id is None:
@@ -612,18 +420,7 @@ def list_claims(item_id: Optional[int] = None) -> List[ClaimRecord]:
     return [_record(ClaimRecord, row) for row in rows]
 
 
-def get_public_claim(claim_id: int) -> Optional[ClaimResponse]:
-    """回傳不含認領驗證答案的公開紀錄。"""
-    claim = get_claim(claim_id)
-    if claim is None:
-        return None
-    return ClaimResponse(**claim.dict(exclude={"verification_answer", "note"}))
-
-
-def update_claim_status(
-    claim_id: int, status: ClaimStatus
-) -> Optional[ClaimRecord]:
-    """持久化審核結果；是否允許此狀態轉換由 service 層把關。"""
+def update_claim_status(claim_id: int, status: ClaimStatus) -> Optional[ClaimRecord]:
     status = status if isinstance(status, ClaimStatus) else ClaimStatus(status)
     reviewed_at = _now() if status != ClaimStatus.PENDING else None
     with _connection() as connection:
@@ -638,7 +435,6 @@ def update_claim_status(
 
 
 def add_log(log: ActionLogCreate) -> ActionLogRecord:
-    """新增一筆認領、審核或物品異動處理紀錄。"""
     log = _validate(ActionLogCreate, log)
     with _connection() as connection:
         cursor = connection.execute(
