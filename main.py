@@ -1,14 +1,15 @@
+from pathlib import Path
 import secrets
+import time
 from typing import Optional
+import uuid
 
 import uvicorn
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import Depends, FastAPI, File, HTTPException, Request, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from pydantic import BaseModel
-from pathlib import Path
-import uuid
-from fastapi import Depends, FastAPI, File, HTTPException, UploadFile
 from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
 
 app = FastAPI(title="智慧社區失物招領系統")
 
@@ -19,6 +20,22 @@ ALLOWED_IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp"}
 MAX_UPLOAD_BYTES = 5 * 1024 * 1024  # 上限 5MB
 
 app.mount("/uploads", StaticFiles(directory=str(UPLOAD_DIR)), name="uploads")
+# 1. CORS 白名單：之後 D 的前端網頁從別的網址呼叫 API 時，瀏覽器才不會擋下
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+# 2. Log Middleware：每次有人打 API，終端機自動印出方法、路徑、狀態碼與耗時
+@app.middleware("http")
+async def log_requests(request: Request, call_next):
+    start_time = time.time()
+    response = await call_next(request)
+    cost = time.time() - start_time
+    print(f"[LOG] {request.method} {request.url.path} | status={response.status_code} | {cost:.3f}s")
+    return response
 
 # 1. 門禁卡讀取器：這行會讓 /docs 右上角自動出現「Authorize」鎖頭按鈕
 bearer_scheme = HTTPBearer(auto_error=False)
