@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>智慧社區失物招領</title>
+  <link rel="icon" type="image/png" href="./assets/logo.png">
+  <link rel="stylesheet" href="./css/styles.css">
+</head>
+<body>
+  <div id="splash-screen" class="splash-screen" role="dialog" aria-label="系統載入中">
+    <button id="skip-splash-button" class="skip-splash-button" type="button">略過動畫</button>
+    <div class="splash-content">
+      <img class="splash-logo" src="./assets/logo.png" alt="智慧社區失物招領企鵝 Logo">
+      <h2>智慧社區失物招領系統</h2>
+      <p>社區失物管理．安全認領．便捷服務</p>
+      <div class="splash-progress" aria-label="載入中">
+        <span></span>
+      </div>
+      <div class="splash-dots" aria-hidden="true">
+        <span></span><span></span><span></span>
+      </div>
+    </div>
+  </div>
+  <div id="toast-region" class="toast-region" aria-live="polite"></div>
+
+  <header id="app-header" class="app-header">
+    <div class="brand">
+      <img class="brand-mark" src="./assets/logo.png" alt="智慧社區失物招領 Logo">
+      <div>
+        <h1>智慧社區失物招領</h1>
+        <p>社區管理與住戶認領平台</p>
+      </div>
+    </div>
+    <div id="session-panel" class="session-panel" hidden>
+      <div class="session-user">
+        <strong id="session-name"></strong>
+        <span id="session-unit"></span>
+        <span id="session-role" class="role-tag"></span>
+      </div>
+      <button id="logout-button" class="button button-secondary" type="button">登出</button>
+    </div>
+  </header>
+
+  <main class="container">
+    <section id="login-section" class="panel login-panel">
+      <div>
+        <p class="eyebrow">社區失物招領系統</p>
+        <h2>登入系統</h2>
+        <p class="muted">請使用社區管理員或住戶帳號登入。</p>
+      </div>
+      <form id="login-form" class="login-form">
+        <label>
+          帳號
+          <input id="login-username" name="username" autocomplete="username" required>
+        </label>
+        <label>
+          密碼
+          <input id="login-password" name="password" type="password" autocomplete="current-password" required>
+        </label>
+        <button class="button button-primary" type="submit">登入</button>
+      </form>
+      <div class="demo-accounts">
+        <strong>測試帳號（密碼皆為 12345678）</strong>
+        <span>管理員：admin</span>
+        <span>住戶：a501、b302</span>
+      </div>
+    </section>
+
+    <section id="app-section" hidden>
+      <div class="toolbar">
+        <div>
+          <p class="eyebrow">失物清冊</p>
+          <h2>物品列表</h2>
+        </div>
+        <button id="open-create-button" class="button button-primary admin-only" type="button">新增失物上架</button>
+      </div>
+
+      <section class="filter-panel" aria-label="失物篩選">
+        <label>
+          分類
+          <select id="category-filter">
+            <option value="">全部分類</option>
+            <option value="document">證件票卡</option>
+            <option value="valuable">3C 貴重品</option>
+            <option value="misc">一般雜物</option>
+          </select>
+        </label>
+        <label>
+          狀態
+          <select id="status-filter">
+            <option value="">全部狀態</option>
+            <option value="stored">保管中 stored</option>
+            <option value="pending_review">待審核 pending_review</option>
+            <option value="pending_pickup">待領取 pending_pickup</option>
+            <option value="locked">已鎖定 locked</option>
+            <option value="claimed">已領回 claimed</option>
+            <option value="closed">已結案 closed</option>
+          </select>
+        </label>
+        <label class="search-field">
+          關鍵字
+          <input id="keyword-filter" placeholder="物品名稱或地點">
+        </label>
+        <label class="checkbox-filter">
+          <input id="overdue-filter" type="checkbox">
+          僅看逾期未結案
+        </label>
+      </section>
+
+      <div id="admin-create-panel" class="panel admin-panel admin-only" hidden>
+        <div class="panel-heading">
+          <div>
+            <p class="eyebrow">管理員操作</p>
+            <h3>新增失物上架</h3>
+          </div>
+          <button id="close-create-button" class="icon-button" type="button" aria-label="收合表單">×</button>
+        </div>
+        <form id="create-item-form" class="create-grid">
+          <label>
+            物品名稱
+            <input name="name" required maxlength="120">
+          </label>
+          <label>
+            分類
+            <select id="create-category" name="category" required>
+              <option value="document">證件／票卡 document</option>
+              <option value="valuable">3C／貴重品 valuable</option>
+              <option value="misc">一般雜物 misc</option>
+            </select>
+          </label>
+          <label>
+            拾獲日期
+            <input id="create-found-date" name="found_date" type="date" required>
+          </label>
+          <label>
+            拾獲地點
+            <input name="location" required maxlength="200">
+          </label>
+          <label class="wide-field">
+            描述
+            <textarea name="description" required maxlength="2000" rows="3"></textarea>
+          </label>
+          <label id="verification-question-field" class="wide-field">
+            驗證問題（選填）
+            <input name="verification_question" maxlength="300" placeholder="例如：卡片末四碼？">
+          </label>
+          <label id="verification-answer-field" class="wide-field">
+            驗證用末 4 碼（必填）
+            <input id="create-verification-answer" name="verification_answer" maxlength="300" placeholder="輸入英文或數字共 4 碼">
+          </label>
+          <div id="create-photo-field" class="photo-upload wide-field">
+            <strong>照片規則</strong>
+            <p id="create-photo-rule"></p>
+            <div class="photo-actions">
+              <button id="field-camera-button" class="button button-primary" type="button">📷 現場拍照</button>
+              <button id="field-gallery-button" class="button button-secondary" type="button">📁 選擇照片／相簿</button>
+            </div>
+            <input id="capture-photo-file" name="capture_photo" type="file" accept="image/*" capture="environment">
+            <input id="create-photo-file" name="image_file" type="file" accept="image/jpeg,image/png,image/webp">
+            <div id="camera-preview" class="camera-preview" hidden>
+              <video id="camera-video" autoplay playsinline muted></video>
+              <canvas id="camera-canvas" hidden></canvas>
+              <div class="camera-actions">
+                <button id="take-photo-button" class="button button-primary" type="button">拍下照片</button>
+                <button id="close-camera-button" class="button button-secondary" type="button">關閉鏡頭</button>
+              </div>
+              <p id="camera-status" class="photo-file-error" role="status"></p>
+            </div>
+            <div id="photo-preview" class="photo-preview" hidden>
+              <img id="photo-preview-image" alt="失物照片預覽">
+              <button id="clear-photo-button" class="button button-secondary" type="button">清除照片</button>
+            </div>
+            <p id="photo-file-error" class="photo-file-error" role="alert"></p>
+          </div>
+          <div class="wide-field form-actions">
+            <button id="create-submit-button" class="button button-primary" type="submit">確認上架</button>
+          </div>
+        </form>
+      </section>
+
+      <div id="items-list" class="items-grid"></div>
+    </section>
+  </main>
+
+  <dialog id="claim-dialog" class="modal">
+    <form id="claim-form" method="dialog">
+      <div class="modal-header">
+        <div>
+          <p class="eyebrow">住戶認領</p>
+          <h3 id="claim-item-name"></h3>
+        </div>
+        <button id="close-claim-button" class="icon-button" type="button" aria-label="關閉">×</button>
+      </div>
+      <div class="claim-info">
+        認領戶號：<strong id="claim-user-unit"></strong>
+        <span>不可冒充其他住戶；每戶同時最多進行 2 筆認領。</span>
+      </div>
+      <div id="claim-fields" class="claim-fields"></div>
+      <div class="modal-actions">
+        <button id="cancel-claim-button" class="button button-secondary" type="button">取消</button>
+        <button class="button button-primary" type="submit">送出認領</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script type="module" src="./js/main.js"></script>
+</body>
+</html>
