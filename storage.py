@@ -4,7 +4,6 @@ import hashlib
 import os
 import secrets
 import sqlite3
-import unicodedata
 from contextlib import contextmanager
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -15,6 +14,7 @@ from pydantic import BaseModel
 from models import (
     ActionLogCreate,
     ActionLogRecord,
+    ClaimAttemptRecord,
     ClaimCreate,
     ClaimRecord,
     ClaimStatus,
@@ -26,6 +26,7 @@ from models import (
     UserRecord,
     UserRole,
 )
+from service import HMAC_ANSWER_PREFIX, hash_answer
 
 DATABASE_PATH = Path(
     os.environ.get(
@@ -74,16 +75,9 @@ def verify_password(password: str, password_hash: str) -> bool:
         return False
 
 
-def hash_answer(answer: str) -> str:
-    """產生可重現的答案雜湊；僅 document 類別使用，正規化方式與 service.py 一致。"""
-    normalized = unicodedata.normalize("NFKC", str(answer or "")).strip().upper()
-    digest = hashlib.sha256(normalized.encode("utf-8")).hexdigest()
-    return f"sha256${digest}"
-
-
 def _hash_document_answer(category: str, answer: Optional[str]) -> Optional[str]:
     if category == ItemCategory.DOCUMENT.value and answer:
-        if not answer.startswith("sha256$"):
+        if not answer.startswith(HMAC_ANSWER_PREFIX):
             return hash_answer(answer)
     return answer
 
@@ -136,6 +130,14 @@ def init_db() -> None:
                 created_at TEXT NOT NULL,
                 reviewed_at TEXT
             );
+            CREATE TABLE IF NOT EXISTS claim_attempts (
+                item_id INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+                claimant_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                wrong_count INTEGER NOT NULL DEFAULT 0 CHECK (wrong_count >= 0),
+                locked_at TEXT,
+                updated_at TEXT NOT NULL,
+                PRIMARY KEY (item_id, claimant_id)
+            );
             CREATE TABLE IF NOT EXISTS action_logs (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 actor_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
@@ -147,6 +149,8 @@ def init_db() -> None:
             CREATE INDEX IF NOT EXISTS ix_items_status ON items(status);
             CREATE INDEX IF NOT EXISTS ix_items_category ON items(category);
             CREATE INDEX IF NOT EXISTS ix_claims_item_id ON claims(item_id);
+            CREATE INDEX IF NOT EXISTS ix_claim_attempts_claimant_id
+                ON claim_attempts(claimant_id);
             """
         )
 
@@ -182,6 +186,19 @@ def init_db() -> None:
                 "SELECT id FROM users WHERE username = 'b302'"
             ).fetchone()[0]
             _seed_items(connection, a501_id, b302_id)
+            locked_item_id = connection.execute(
+                "SELECT id FROM items WHERE name = ? AND category = ?",
+                ("健保卡", ItemCategory.DOCUMENT.value),
+            ).fetchone()[0]
+            locked_at = _now()
+            connection.execute(
+                """
+                INSERT INTO claim_attempts (
+                    item_id, claimant_id, wrong_count, locked_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?)
+                """,
+                (locked_item_id, a501_id, 3, locked_at, locked_at),
+            )
 
 
 def _seed_items(
@@ -195,10 +212,10 @@ def _seed_items(
         ("黑色摺疊傘", "misc", "黑色三折傘，傘柄有小貼紙。", "一樓大廳", "傘柄貼紙是什麼顏色？", "藍色", "stored", 1, 0, None, None, None),
         ("透明長傘", "misc", "透明直傘，白色握把。", "B1 停車場", None, None, "stored", 2, 0, None, None, None),
         ("悠遊卡", "document", "藍色卡套內有一張悠遊卡。", "電梯旁信箱區", "卡片末四碼？", "1234", "stored", 3, 0, None, None, None),
-        ("學生證", "document", "校名為範例大學，卡片置於透明套內。", "社區交誼廳", "學號末四碼？", "9012", "pending_pickup", 5, 0, b302_id, "pending", f"遺失日：{(today - timedelta(days=6)).isoformat()}"),
+        ("學生證", "document", "校名為範例大學，卡片置於透明套內。", "社區交誼廳", "學號末四碼？", "9012", "pending_review", 5, 0, b302_id, "pending", f"遺失日：{(today - timedelta(days=6)).isoformat()}"),
         ("銀色鑰匙圈", "valuable", "附有兩把鑰匙及圓形金屬吊飾。", "管理室前", None, None, "stored", 4, 0, None, None, None),
-        ("兒童水壺", "misc", "黃色水壺，側邊有姓名貼紙。", "遊戲室", "水壺的主要顏色？", "黃色", "pending_pickup", 8, 0, a501_id, "pending", f"遺失日：{(today - timedelta(days=9)).isoformat()}"),
-        ("健保卡", "document", "健保卡一張，無保護套。", "健身房", "卡號末四碼？", "3456", "locked", 12, 3, None, None, None),
+        ("兒童水壺", "misc", "黃色水壺，側邊有姓名貼紙。", "遊戲室", "水壺的主要顏色？", "黃色", "pending_review", 8, 0, a501_id, "pending", f"遺失日：{(today - timedelta(days=9)).isoformat()}"),
+        ("健保卡", "document", "健保卡一張，無保護套。", "健身房", "卡號末四碼？", "3456", "stored", 12, 0, None, None, None),
         ("深藍色雨衣", "misc", "成人尺寸，收納在透明袋中。", "A 棟一樓", None, None, "stored", 14, 0, None, None, None),
         ("眼鏡", "valuable", "黑色細框眼鏡，放在硬殼眼鏡盒內。", "閱覽室", "眼鏡盒內側有什麼字？", "ABC", "claimed", 18, 0, b302_id, "approved", f"遺失日：{(today - timedelta(days=19)).isoformat()}；特徵：盒內印有 ABC"),
         ("卡片套", "document", "棕色皮革卡片套，內有數張卡片。", "垃圾分類室外", "卡片末四碼？", "5678", "closed", 20, 0, None, None, None),
@@ -410,11 +427,22 @@ def list_claims(item_id: Optional[int] = None) -> List[ClaimRecord]:
     with _connection() as connection:
         if item_id is None:
             rows = connection.execute(
-                "SELECT * FROM claims ORDER BY created_at DESC"
+                """
+                SELECT c.*, u.username AS claimant_username, u.unit AS claimant_unit
+                FROM claims c
+                LEFT JOIN users u ON u.id = c.claimant_id
+                ORDER BY c.created_at DESC
+                """
             ).fetchall()
         else:
             rows = connection.execute(
-                "SELECT * FROM claims WHERE item_id = ? ORDER BY created_at DESC",
+                """
+                SELECT c.*, u.username AS claimant_username, u.unit AS claimant_unit
+                FROM claims c
+                LEFT JOIN users u ON u.id = c.claimant_id
+                WHERE c.item_id = ?
+                ORDER BY c.created_at DESC
+                """,
                 (item_id,),
             ).fetchall()
     return [_record(ClaimRecord, row) for row in rows]
@@ -454,11 +482,122 @@ def list_logs(item_id: Optional[int] = None) -> List[ActionLogRecord]:
     with _connection() as connection:
         if item_id is None:
             rows = connection.execute(
-                "SELECT * FROM action_logs ORDER BY created_at DESC"
+                """
+                SELECT al.*, u.username AS actor_username, u.unit AS actor_unit
+                FROM action_logs al
+                LEFT JOIN users u ON u.id = al.actor_id
+                ORDER BY al.created_at DESC
+                """
             ).fetchall()
         else:
             rows = connection.execute(
-                "SELECT * FROM action_logs WHERE item_id = ? ORDER BY created_at DESC",
+                """
+                SELECT al.*, u.username AS actor_username, u.unit AS actor_unit
+                FROM action_logs al
+                LEFT JOIN users u ON u.id = al.actor_id
+                WHERE al.item_id = ?
+                ORDER BY al.created_at DESC
+                """,
                 (item_id,),
             ).fetchall()
     return [_record(ActionLogRecord, row) for row in rows]
+
+
+def get_claim_attempt(
+    item_id: int, claimant_id: int
+) -> Optional[ClaimAttemptRecord]:
+    with _connection() as connection:
+        row = connection.execute(
+            """
+            SELECT ca.item_id, ca.claimant_id, u.username, u.unit,
+                   ca.wrong_count, ca.locked_at, ca.updated_at
+            FROM claim_attempts ca
+            LEFT JOIN users u ON u.id = ca.claimant_id
+            WHERE ca.item_id = ? AND ca.claimant_id = ?
+            """,
+            (item_id, claimant_id),
+        ).fetchone()
+    return _record(ClaimAttemptRecord, row)
+
+
+def list_claim_attempts(
+    item_id: Optional[int] = None, claimant_id: Optional[int] = None
+) -> List[ClaimAttemptRecord]:
+    clauses: List[str] = []
+    values: List[Any] = []
+    if item_id is not None:
+        clauses.append("ca.item_id = ?")
+        values.append(item_id)
+    if claimant_id is not None:
+        clauses.append("ca.claimant_id = ?")
+        values.append(claimant_id)
+    where = " WHERE " + " AND ".join(clauses) if clauses else ""
+    with _connection() as connection:
+        rows = connection.execute(
+            """
+            SELECT ca.item_id, ca.claimant_id, u.username, u.unit,
+                   ca.wrong_count, ca.locked_at, ca.updated_at
+            FROM claim_attempts ca
+            LEFT JOIN users u ON u.id = ca.claimant_id
+            """
+            + where
+            + """
+            ORDER BY CASE
+                WHEN ca.locked_at IS NOT NULL OR ca.wrong_count >= 3 THEN 0
+                ELSE 1
+            END, ca.updated_at DESC
+            """,
+            values,
+        ).fetchall()
+    return [_record(ClaimAttemptRecord, row) for row in rows]
+
+
+def upsert_claim_attempt(
+    item_id: int, claimant_id: int, wrong_count: int, locked: bool = False
+) -> ClaimAttemptRecord:
+    now = _now()
+    locked_at = now if locked else None
+    with _connection() as connection:
+        connection.execute(
+            """
+            INSERT INTO claim_attempts (
+                item_id, claimant_id, wrong_count, locked_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT(item_id, claimant_id) DO UPDATE SET
+                wrong_count = excluded.wrong_count,
+                locked_at = excluded.locked_at,
+                updated_at = excluded.updated_at
+            """,
+            (item_id, claimant_id, wrong_count, locked_at, now),
+        )
+    attempt = get_claim_attempt(item_id, claimant_id)
+    if attempt is None:
+        raise RuntimeError("寫入認領嘗試紀錄後無法重新讀取")
+    return attempt
+
+
+def reset_claim_attempt(
+    item_id: int, claimant_id: int
+) -> Optional[ClaimAttemptRecord]:
+    with _connection() as connection:
+        cursor = connection.execute(
+            """
+            UPDATE claim_attempts
+            SET wrong_count = 0, locked_at = NULL, updated_at = ?
+            WHERE item_id = ? AND claimant_id = ?
+            """,
+            (_now(), item_id, claimant_id),
+        )
+        if cursor.rowcount == 0:
+            return None
+        row = connection.execute(
+            """
+            SELECT ca.item_id, ca.claimant_id, u.username, u.unit,
+                   ca.wrong_count, ca.locked_at, ca.updated_at
+            FROM claim_attempts ca
+            LEFT JOIN users u ON u.id = ca.claimant_id
+            WHERE ca.item_id = ? AND ca.claimant_id = ?
+            """,
+            (item_id, claimant_id),
+        ).fetchone()
+    return _record(ClaimAttemptRecord, row)

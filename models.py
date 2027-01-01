@@ -139,6 +139,25 @@ class ItemResponse(BaseModel):
     image_url: Optional[str] = None
     keep_days: Optional[int] = None
     days_left: Optional[int] = None
+    locked_for_me: bool = False
+    claimed_by_me: bool = False
+
+
+class ClaimQuotaResponse(BaseModel):
+    active_count: int
+    max_active_claims: int
+
+
+class ClaimAttemptRecord(BaseModel):
+    """單一住戶對單一物品的認領驗證次數與鎖定狀態。"""
+
+    item_id: int
+    claimant_id: int
+    username: Optional[str] = None
+    unit: Optional[str] = None
+    wrong_count: int = 0
+    locked_at: Optional[datetime] = None
+    updated_at: datetime
 
 
 class ClaimSubmission(InputModel):
@@ -164,9 +183,31 @@ class ClaimRecord(BaseModel):
     id: int
     item_id: int
     claimant_id: int
+    claimant_username: Optional[str] = None
+    claimant_unit: Optional[str] = None
     note: Optional[str] = None
     verification_answer: Optional[str] = None
     status: ClaimStatus
+    created_at: datetime
+    reviewed_at: Optional[datetime] = None
+
+
+class MyClaimResponse(BaseModel):
+    claim_id: int
+    item_id: int
+    item_name: str
+    item_category: ItemCategory
+    item_location: str
+    item_found_date: Optional[date] = None
+    item_image_url: Optional[str] = None
+    item_status: ItemStatus
+    note: Optional[str] = None
+    claim_status: ClaimStatus
+    outcome: str
+    outcome_label: str
+    can_cancel: bool
+    can_reclaim: bool
+    locked_for_me: bool = False
     created_at: datetime
     reviewed_at: Optional[datetime] = None
 
@@ -192,6 +233,8 @@ class ActionLogCreate(InputModel):
 class ActionLogRecord(BaseModel):
     id: int
     actor_id: Optional[int] = None
+    actor_username: Optional[str] = None
+    actor_unit: Optional[str] = None
     item_id: Optional[int] = None
     action: str
     detail: Optional[str] = None

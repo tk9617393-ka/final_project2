@@ -1,5 +1,9 @@
 export async function apiRequest(path, options = {}) {
-  const baseUrl = window.location.port === "8000" ? "" : "http://127.0.0.1:8000";
+  const baseUrl = window.location.port === "8000"
+    ? window.location.origin
+    : window.location.protocol === "file:"
+      ? "http://127.0.0.1:8000"
+      : `${window.location.protocol}//${window.location.hostname}:8000`;
   const token = localStorage.getItem("lost_found_token");
   const headers = new Headers(options.headers || {});
   if (token) headers.set("Authorization", `Bearer ${token}`);
@@ -26,10 +30,15 @@ export async function apiRequest(path, options = {}) {
     } catch (_error) {
       detail = null;
     }
+    const throwApiError = (message) => {
+      const error = new Error(message);
+      error.status = response.status;
+      throw error;
+    };
 
-    if (response.status === 401) throw new Error("登入已過期或尚未登入，請重新登入");
-    if (response.status === 403) throw new Error(detail?.detail || "權限不足，僅限管理員執行此操作");
-    if (response.status === 413) throw new Error(detail?.detail || "圖片檔案過大，請選擇 5MB 以下的照片");
+    if (response.status === 401) throwApiError("登入已過期或尚未登入，請重新登入");
+    if (response.status === 403) throwApiError(detail?.detail || "權限不足，僅限管理員執行此操作");
+    if (response.status === 413) throwApiError(detail?.detail || "圖片檔案過大，請選擇 5MB 以下的照片");
 
     if (response.status === 422) {
       const errors = Array.isArray(detail?.detail) ? detail.detail : [];
@@ -39,12 +48,12 @@ export async function apiRequest(path, options = {}) {
           const text = error.msg || "格式錯誤";
           return `${field}：${text}`;
         });
-        throw new Error(`欄位驗證錯誤：${messages.join("；")}`);
+        throwApiError(`欄位驗證錯誤：${messages.join("；")}`);
       }
     }
 
-    if (detail?.detail && typeof detail.detail === "string") throw new Error(detail.detail);
-    throw new Error("伺服器無法完成此操作，請稍後再試");
+    if (detail?.detail && typeof detail.detail === "string") throwApiError(detail.detail);
+    throwApiError("伺服器無法完成此操作，請稍後再試");
   }
 
   if (response.status === 204) return null;

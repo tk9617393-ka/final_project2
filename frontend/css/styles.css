@@ -25,16 +25,15 @@ body {
 
 .app-header {
   min-height: 76px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
   padding: 12px max(20px, calc((100% - 1180px) / 2));
   background: var(--surface);
   border-bottom: 1px solid var(--line);
 }
 
+.app-nav { width: 100%; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
 .brand { display: flex; align-items: center; gap: 12px; }
+.brand-home { color: inherit; text-decoration: none; }
+.brand-home:hover h1 { color: var(--blue); }
 .brand-mark {
   width: 44px;
   height: 44px;
@@ -45,8 +44,99 @@ body {
 }
 .brand h1 { margin: 0; font-size: 20px; }
 .brand p { margin: 3px 0 0; color: var(--muted); font-size: 13px; }
+.nav-links { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; }
+.nav-button { min-height: 40px; border: 0; border-radius: 9px; padding: 8px 12px; color: #344054; background: transparent; cursor: pointer; font: inherit; font-weight: 700; }
+.nav-button:hover, .nav-button[aria-current="page"] { color: var(--blue); background: var(--blue-soft); }
+.nav-count-badge { display: inline-grid; min-width: 20px; height: 20px; margin-left: 4px; place-items: center; padding: 0 5px; border-radius: 999px; color: white; background: var(--blue); font-size: 11px; line-height: 1; }
+.session-panel { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 10px; }
 
 .container { max-width: 1180px; margin: 0 auto; padding: 28px 20px 48px; }
+.home-section { display: grid; gap: 28px; }
+.home-hero {
+  padding: clamp(24px, 5vw, 52px);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: linear-gradient(135deg, #ffffff 0%, #eef4ff 100%);
+  box-shadow: var(--shadow);
+}
+.home-hero h2 { margin: 8px 0; color: var(--navy); font-size: clamp(24px, 4vw, 36px); }
+.home-hero > p:not(.eyebrow) { max-width: 620px; color: var(--muted); line-height: 1.7; }
+.home-shortcuts, .management-shortcuts { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 20px; }
+.retention-section > h2 { margin: 4px 0 16px; }
+.retention-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+.retention-card { padding: 20px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+.retention-card h3 { margin: 0; color: var(--navy); }
+.retention-card p:last-child { margin-bottom: 0; color: var(--muted); line-height: 1.6; }
+.retention-days { margin: 10px 0 4px; color: var(--blue); font-size: 18px; font-weight: 800; }
+.law-note { margin: 12px 0 0; color: var(--muted); font-size: 12px; line-height: 1.6; }
+.claim-quota-panel {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  margin-bottom: 14px;
+  padding: 12px 14px;
+  border: 1px solid #bfd0f2;
+  border-radius: 10px;
+  color: #234a9f;
+  background: #eef4ff;
+}
+.claim-quota-panel.is-full { border-color: #e6aab1; color: #8d2938; background: #fff1f2; }
+.claim-quota-panel span { overflow-wrap: anywhere; }
+.claim-quota-panel .button { margin-left: auto; }
+.my-claims-section { display: grid; gap: 16px; min-width: 0; }
+.my-claims-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 20px; }
+.my-claims-header h2 { margin: 4px 0 0; color: var(--navy); }
+.my-claims-quota { display: grid; gap: 4px; padding: 10px 14px; border: 1px solid #bfd0f2; border-radius: 10px; color: #234a9f; background: #eef4ff; }
+.my-claims-quota.is-full { border-color: #e6aab1; color: #8d2938; background: #fff1f2; }
+.my-claims-quota span { overflow-wrap: anywhere; }
+.my-claims-tabs { display: flex; gap: 8px; overflow-x: auto; padding: 2px 0 8px; white-space: nowrap; scrollbar-width: thin; }
+.my-claims-tab { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 7px; min-height: 42px; border: 1px solid var(--line); border-radius: 999px; padding: 8px 14px; color: #475467; background: white; cursor: pointer; font: inherit; font-weight: 700; }
+.my-claims-tab.is-active, .my-claims-tab[aria-selected="true"] { border-color: #b9c9ee; color: var(--blue); background: var(--blue-soft); }
+.tab-count { min-width: 20px; padding: 2px 6px; border-radius: 999px; color: inherit; background: rgba(49, 95, 202, 0.1); font-size: 12px; text-align: center; }
+.my-claims-list { display: grid; gap: 14px; min-width: 0; }
+.my-claim-card { display: grid; gap: 16px; min-width: 0; padding: 18px; border: 1px solid var(--line); border-radius: 14px; background: white; box-shadow: 0 5px 18px rgba(24, 49, 83, 0.06); }
+.my-claim-heading { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.my-claim-heading-main { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; min-width: 0; }
+.my-claim-heading h3 { margin: 0; overflow-wrap: anywhere; color: var(--navy); font-size: 18px; }
+.my-claim-outcome { flex: 0 0 auto; max-width: 100%; padding: 6px 10px; border-radius: 999px; font-size: 12px; font-weight: 800; overflow-wrap: anywhere; }
+.outcome-pending { color: #76500b; background: #fff0cf; }
+.outcome-approved { color: #1f6755; background: #ddf3ec; }
+.outcome-cancelled { color: #596579; background: #edf0f4; }
+.outcome-rejected { color: #8a4c10; background: #fff0d9; }
+.outcome-failed { color: #9e2f3f; background: #fde4e7; }
+.outcome-closed { color: #fff; background: #475467; }
+.my-claim-stepper { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin: 0; padding: 0; list-style: none; }
+.my-claim-step { position: relative; min-width: 0; padding: 27px 5px 0; color: #7a8494; font-size: 12px; line-height: 1.4; text-align: center; overflow-wrap: anywhere; }
+.my-claim-step:not(:last-child)::before { position: absolute; top: 8px; left: 50%; width: 100%; height: 2px; background: #dfe4ec; content: ""; }
+.my-claim-step::after { position: absolute; z-index: 1; top: 1px; left: calc(50% - 8px); width: 16px; height: 16px; border: 3px solid #dfe4ec; border-radius: 50%; background: white; content: ""; }
+.my-claim-step.is-complete { color: #1f6755; font-weight: 800; }
+.my-claim-step.is-complete::before { background: #1f8068; }
+.my-claim-step.is-complete::after { border-color: #1f8068; background: #1f8068; }
+.my-claim-step.is-active { color: var(--blue); font-weight: 800; }
+.my-claim-step.is-active::after { border-color: var(--blue); background: white; box-shadow: 0 0 0 3px var(--blue-soft); }
+.my-claim-step.is-stopped { color: #9e2f3f; font-weight: 800; }
+.my-claim-step.is-stopped::after { border-color: #b83a4b; background: #b83a4b; }
+.my-claim-hint { margin: -8px 0 0; color: #9e2f3f; font-size: 12px; }
+.my-claim-body { display: grid; grid-template-columns: minmax(100px, 150px) minmax(0, 1fr); gap: 14px; align-items: start; padding-top: 14px; border-top: 1px solid var(--line); }
+.my-claim-image-area { display: grid; min-height: 100px; place-items: center; padding: 8px; border-radius: 9px; background: #f1f5f9; }
+.my-claim-image { width: auto; height: auto; max-width: 100%; max-height: 160px; object-fit: contain; }
+.my-claim-image-placeholder { color: var(--muted); font-size: 12px; text-align: center; }
+.my-claim-details { display: grid; gap: 7px; min-width: 0; }
+.my-claim-details p { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 5px; margin: 0; font-size: 13px; overflow-wrap: anywhere; }
+.my-claim-details strong { color: #475467; }
+.my-claim-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 9px; padding-top: 12px; border-top: 1px solid var(--line); }
+.my-claim-actions .attempt-lock-notice { flex: 1 1 100%; }
+.my-claims-empty { display: grid; justify-items: center; gap: 12px; padding: 44px 20px; border: 1px dashed #bcc7d8; border-radius: var(--radius); color: var(--muted); background: white; text-align: center; }
+.my-claims-empty p { margin: 0; }
+.management-dashboard { padding: 24px; }
+.management-dashboard h2 { margin: 4px 0 8px; }
+.management-shortcuts { margin-top: 18px; }
+.item-details-header { margin-bottom: 14px; }
+.item-details-content { display: grid; grid-template-columns: minmax(90px, auto) 1fr; gap: 10px 14px; margin: 0; }
+.item-details-content dt { color: var(--muted); font-weight: 800; }
+.item-details-content dd { min-width: 0; margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.item-logs-content { display: grid; gap: 0; max-height: min(65vh, 560px); overflow: auto; margin: 0; padding: 12px; border-radius: 8px; background: #f8fafc; }
 .panel {
   background: var(--surface);
   border: 1px solid var(--line);
@@ -146,6 +236,8 @@ input:focus, select:focus, textarea:focus { outline: 3px solid rgba(49, 95, 202,
 
 .admin-panel { margin-bottom: 18px; padding: 20px; }
 .panel-heading, .modal-header { display: flex; justify-content: space-between; align-items: start; }
+.modal-header-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
+.modal-header-actions .button { min-height: 36px; padding: 7px 10px; font-size: 13px; }
 .icon-button {
   width: 36px;
   height: 36px;
@@ -160,6 +252,7 @@ input:focus, select:focus, textarea:focus { outline: 3px solid rgba(49, 95, 202,
 .wide-field { grid-column: 1 / -1; }
 .photo-upload { padding: 12px; border: 1px dashed #bcc7d8; border-radius: 10px; }
 .photo-upload p { margin: 5px 0 10px; color: var(--muted); }
+.photo-upload .photo-guidance { margin-top: -6px; font-size: 12px; }
 .photo-upload input { margin-top: 8px; }
 .photo-file-label {
   display: inline-flex !important;
@@ -177,11 +270,11 @@ input:focus, select:focus, textarea:focus { outline: 3px solid rgba(49, 95, 202,
 #create-photo-file, #capture-photo-file { position: absolute; width: 1px; height: 1px; overflow: hidden; opacity: 0; }
 .photo-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 .camera-preview { display: grid; gap: 10px; margin-top: 12px; padding: 12px; border-radius: 10px; background: #edf2f7; }
-.camera-preview video { width: 100%; max-height: 360px; object-fit: cover; border-radius: 10px; background: #172033; }
+.camera-preview video { width: auto; height: auto; max-width: 100%; max-height: 360px; object-fit: contain; justify-self: center; border-radius: 10px; background: #172033; }
 .camera-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .camera-actions .button { flex: 1 1 160px; }
-.photo-preview { display: grid; grid-template-columns: 180px auto; align-items: end; gap: 12px; margin-top: 12px; }
-.photo-preview img { width: 180px; height: 120px; object-fit: cover; border: 1px solid var(--line); border-radius: 10px; background: #edf2f7; }
+.photo-preview { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 12px; margin-top: 12px; }
+.photo-preview img { width: auto; height: auto; max-width: 100%; max-height: 360px; object-fit: contain; border: 1px solid var(--line); border-radius: 10px; background: #f1f5f9; }
 .photo-file-error { min-height: 20px; color: var(--red) !important; font-weight: 800; }
 .form-actions { display: flex; justify-content: flex-end; }
 
@@ -195,36 +288,50 @@ input:focus, select:focus, textarea:focus { outline: 3px solid rgba(49, 95, 202,
   box-shadow: 0 5px 18px rgba(24, 49, 83, 0.06);
 }
 .item-photo {
-  height: 150px;
   display: grid;
   place-items: center;
-  overflow: hidden;
+  padding: 8px;
   background: #edf2f7;
   color: #667085;
   text-align: center;
   font-size: 13px;
 }
-.item-photo img { width: 100%; height: 100%; object-fit: cover; }
-.item-photo .image-fallback { width: 100%; height: 100%; display: grid; place-items: center; padding: 14px; text-align: center; color: var(--muted); }
-.document-placeholder { width: 100%; height: 100%; display: grid; place-items: center; background: repeating-linear-gradient(135deg, #f3f5f8, #f3f5f8 12px, #e7ebf1 12px, #e7ebf1 24px); font-weight: 800; }
-.valuable-placeholder { border: 1px solid #ccd5e2; width: 100%; height: 100%; display: grid; place-items: center; }
+.item-photo img { width: auto; height: auto; max-width: 100%; max-height: 360px; object-fit: contain; justify-self: center; background: #f1f5f9; }
+.item-photo .image-fallback { width: 100%; min-height: 150px; display: grid; place-items: center; padding: 14px; text-align: center; color: var(--muted); }
+.document-placeholder { width: 100%; min-height: 150px; display: grid; place-items: center; background: repeating-linear-gradient(135deg, #f3f5f8, #f3f5f8 12px, #e7ebf1 12px, #e7ebf1 24px); font-weight: 800; }
+.valuable-placeholder { border: 1px solid #ccd5e2; width: 100%; min-height: 150px; display: grid; place-items: center; }
 .item-body { padding: 16px; }
 .item-body h3 { margin: 10px 0 8px; font-size: 18px; }
 .item-tags { display: flex; flex-wrap: wrap; gap: 7px; }
 .category-tag.document { color: #7a3e00; background: #fff2d9; }
 .category-tag.valuable { color: #6b4a96; background: #eee7f7; }
 .category-tag.misc { color: #28566d; background: #dff1f7; }
+.my-claim-tag { color: #1f6755; background: #ddf3ec; }
+.category-tag, .status-tag, .my-claim-tag { max-width: 100%; padding: 4px 8px; border-radius: 999px; font-size: 12px; font-weight: 800; overflow-wrap: anywhere; }
 .status-tag.stored { color: #28566d; background: #dff1f7; }
 .status-tag.pending_review { color: #7a3e00; background: #fff2d9; }
 .status-tag.pending_pickup { color: #315fca; background: #e8effd; }
 .status-tag.locked { color: #9e2f3f; background: #fdebec; }
 .status-tag.claimed { color: #1f8068; background: #dff4ef; }
 .status-tag.closed { color: #667085; background: #edf0f4; }
+.attempt-lock-notice, .whole-item-lock-notice {
+  margin: 10px 0;
+  padding: 10px 12px;
+  border: 1px solid #e6aab1;
+  border-radius: 9px;
+  color: #8d2938;
+  background: #fff1f2;
+  font-size: 13px;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+.whole-item-lock-notice { border-color: #d7a2a8; background: #fcebed; }
 .item-meta { display: grid; gap: 5px; margin: 12px 0; color: #475467; font-size: 13px; }
 .item-meta strong { color: var(--ink); }
 .overdue { color: var(--red); font-weight: 800; }
 .item-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
 .item-actions .button { flex: 1 1 auto; min-height: 38px; font-size: 13px; }
+.claim-button:disabled { cursor: not-allowed; opacity: 0.72; }
 .empty-state { grid-column: 1 / -1; padding: 48px 20px; text-align: center; color: var(--muted); background: white; border: 1px dashed #bcc7d8; border-radius: var(--radius); }
 
 .modal {
@@ -234,9 +341,48 @@ input:focus, select:focus, textarea:focus { outline: 3px solid rgba(49, 95, 202,
   padding: 0;
   box-shadow: 0 24px 70px rgba(24, 49, 83, 0.25);
 }
+#item-details-dialog, #item-logs-dialog { padding: 22px; }
+#item-claims-dialog { width: min(620px, calc(100% - 24px)); padding: 20px; }
+#item-attempts-dialog { width: min(680px, calc(100% - 24px)); padding: 20px; }
 .modal::backdrop { background: rgba(22, 33, 55, 0.48); }
 .modal form { padding: 22px; }
 .modal-header h3 { margin: 4px 0 0; }
+.claim-review-content { display: grid; gap: 12px; max-height: min(65vh, 560px); overflow: auto; }
+.claim-review-content h4 { margin: 0; color: var(--navy); }
+.claim-review-record { display: grid; gap: 8px; min-width: 0; padding: 13px; border: 1px solid var(--line); border-radius: 10px; background: #fbfcfe; }
+.claim-review-record p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.claim-review-meta { display: flex; flex-wrap: wrap; gap: 6px 12px; color: var(--muted); font-size: 13px; }
+.claim-status-tag { width: fit-content; max-width: 100%; padding: 4px 8px; border-radius: 999px; color: #7a3e00; background: #fff2d9; font-size: 12px; font-weight: 800; overflow-wrap: anywhere; }
+.claim-status-tag.approved { color: #1f6755; background: #ddf3ec; }
+.claim-status-tag.rejected { color: #667085; background: #edf0f4; }
+.claim-history { padding-top: 10px; border-top: 1px solid var(--line); }
+.claim-history summary { cursor: pointer; color: var(--blue); font-weight: 800; }
+.action-timeline { display: grid; gap: 0; }
+.timeline-entry { position: relative; display: grid; grid-template-columns: 16px minmax(0, 1fr); gap: 10px; padding: 0 0 16px; }
+.timeline-entry:not(:last-child)::before { position: absolute; top: 12px; bottom: 0; left: 6px; width: 2px; background: #d7e1f3; content: ""; }
+.timeline-dot { z-index: 1; width: 14px; height: 14px; margin-top: 3px; border: 3px solid #dce7fa; border-radius: 50%; background: var(--blue); }
+.timeline-body { min-width: 0; }
+.timeline-body h4 { margin: 0; color: var(--navy); font-size: 14px; }
+.timeline-time { display: block; margin-top: 3px; color: var(--muted); font-size: 12px; }
+.timeline-detail { margin: 6px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; }
+.attempt-record-list { display: grid; gap: 10px; max-height: min(65vh, 560px); overflow: auto; }
+.attempt-record {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  padding: 13px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #fbfcfe;
+}
+.attempt-record-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.attempt-record-identity { min-width: 0; overflow-wrap: anywhere; font-weight: 800; }
+.attempt-record-meta { display: grid; gap: 4px; color: #475467; font-size: 13px; overflow-wrap: anywhere; }
+.attempt-state-tag { width: fit-content; max-width: 100%; padding: 4px 8px; border-radius: 999px; font-size: 12px; font-weight: 800; overflow-wrap: anywhere; }
+.attempt-state-tag.locked { color: #8d2938; background: #fde4e7; }
+.attempt-state-tag.counting { color: #81500a; background: #fff0cf; }
+.attempt-state-tag.normal { color: #1f6755; background: #ddf3ec; }
+.attempt-record .button { width: fit-content; max-width: 100%; white-space: normal; }
 .claim-info { display: grid; gap: 4px; margin: 16px 0; padding: 12px; border-radius: 10px; background: var(--blue-soft); }
 .claim-info span { color: var(--muted); font-size: 12px; }
 .claim-fields { margin: 16px 0; }
@@ -361,17 +507,37 @@ input:focus, select:focus, textarea:focus { outline: 3px solid rgba(49, 95, 202,
 }
 
 @media (max-width: 620px) {
-  .app-header { align-items: flex-start; }
+  .app-header { padding: 12px; }
+  .app-nav { justify-content: center; }
+  .brand-home { flex: 1 1 100%; justify-content: center; }
+  .nav-links { flex: 1 1 100%; }
+  .session-panel { width: 100%; justify-content: center; }
   .brand p { display: none; }
-  .session-panel { align-items: flex-end; flex-direction: column; }
-  .session-user { justify-content: flex-end; }
+  .session-user { justify-content: center; }
   .container { padding: 20px 12px 36px; }
   .login-panel { margin: 12px auto; padding: 20px; }
   .toolbar { align-items: center; }
   .toolbar .button { max-width: 150px; }
   .filter-panel, .create-grid, .items-grid { grid-template-columns: 1fr; }
+  .claim-quota-panel .button { margin-left: 0; }
+  .my-claims-header { padding: 16px; }
+  .my-claims-quota { width: 100%; }
+  .my-claim-card { padding: 14px; }
+  .my-claim-body { grid-template-columns: 1fr; }
+  .my-claim-image-area { min-height: 84px; }
+  .my-claim-details p { grid-template-columns: 1fr; gap: 2px; }
+  .my-claim-actions .button { flex: 1 1 100%; }
+  .retention-grid { grid-template-columns: 1fr; }
+  .item-details-content { grid-template-columns: 1fr; gap: 4px; }
+  .item-details-content dd { margin-bottom: 8px; }
+  #item-claims-dialog { padding: 14px; }
+  .claim-review-record { padding: 10px; }
+  .modal-header-actions { flex-wrap: wrap; }
+  .modal-header-actions .button { max-width: 150px; white-space: normal; }
+  #item-attempts-dialog { padding: 14px; }
+  .attempt-record { padding: 10px; }
+  .attempt-record-header { align-items: flex-start; }
+  .attempt-record .button { width: 100%; }
   .wide-field { grid-column: auto; }
-  .item-photo { height: 180px; }
   .photo-preview { grid-template-columns: 1fr; }
-  .photo-preview img { width: 100%; height: 170px; }
 }

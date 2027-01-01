@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 import secrets
 import time
@@ -18,8 +18,11 @@ import storage
 from models import (
     ActionLogCreate,
     ActionLogRecord,
+    ClaimAttemptRecord,
     ClaimRecord,
     ClaimResponse,
+    ClaimQuotaResponse,
+    ClaimStatus,
     ClaimSubmission,
     InputModel,
     ItemCategory,
@@ -27,6 +30,7 @@ from models import (
     ItemPatch,
     ItemResponse,
     ItemStatus,
+    MyClaimResponse,
     UserRecord,
     UserResponse,
     UserRole,
@@ -97,13 +101,88 @@ class ClaimActionResponse(BaseModel):
     claim: ClaimResponse
 
 
-def serialize_item(item) -> dict:
+def serialize_item(
+    item, locked_for_me: bool = False, claimed_by_me: bool = False
+) -> dict:
     """轉成 dict 並補上保管天數與剩餘天數（已結案物品 days_left 為 None）。"""
     data = service.to_dict(item)
     strategy = service.get_strategy(data["category"])
     data["keep_days"] = strategy.keep_days
     data["days_left"] = None if data["status"] in service.FINISHED else service.days_left(data)
+    data["locked_for_me"] = locked_for_me
+    data["claimed_by_me"] = claimed_by_me
     return data
+
+
+def _enum_value(value):
+    return value.value if hasattr(value, "value") else value
+
+
+def _claim_outcome_log(claim, logs):
+    reviewed_at = claim.reviewed_at or claim.created_at
+    window_end = reviewed_at + timedelta(seconds=10)
+    window_logs = [
+        log
+        for log in logs
+        if claim.created_at <= log.created_at <= window_end
+    ]
+    if claim.reviewed_at is not None:
+        nearest_logs = [
+            log
+            for log in logs
+            if log.created_at >= claim.created_at
+            and abs(log.created_at - reviewed_at) <= timedelta(seconds=10)
+        ]
+        if nearest_logs:
+            nearest_log = min(
+                nearest_logs,
+                key=lambda log: abs(log.created_at - reviewed_at),
+            )
+            if nearest_log not in window_logs:
+                window_logs.append(nearest_log)
+    return min(
+        window_logs,
+        key=lambda log: abs(log.created_at - reviewed_at),
+        default=None,
+    )
+
+
+def _my_claim_outcome(claim, item, resident_id, logs, attempt):
+    claim_status = _enum_value(claim.status)
+    item_status = _enum_value(item.status)
+    if claim_status == ClaimStatus.PENDING.value:
+        return "pending", "待管理員審核", False
+    if claim_status == ClaimStatus.APPROVED.value:
+        return "approved", "已領回", False
+
+    related_log = _claim_outcome_log(claim, logs)
+    failed = (
+        related_log is not None
+        and related_log.actor_id == resident_id
+        and related_log.action in {"claim_failed", "claim_locked"}
+    )
+    cancelled = (
+        related_log is not None
+        and related_log.actor_id == resident_id
+        and related_log.action == "cancel_claim"
+    )
+    closed = (
+        related_log is not None
+        and related_log.action == "change_status"
+        and "-> closed" in (related_log.detail or "")
+    )
+
+    if failed:
+        outcome, label = "failed", "末 4 碼驗證失敗"
+    elif cancelled:
+        outcome, label = "cancelled", "已自行取消"
+    elif closed or item_status == ItemStatus.CLOSED.value:
+        outcome, label = "closed", "已移交警局"
+    else:
+        outcome, label = "rejected", "審核未通過／已退回"
+
+    locked_for_me = service.is_attempt_locked(attempt)
+    return outcome, label, locked_for_me
 
 
 # ── 5. 權限門衛（未登入 401、越權 403） ──
@@ -154,6 +233,94 @@ def get_me(current_user: UserRecord = Depends(get_current_user)):
     return current_user.model_dump()
 
 
+@app.get(
+    "/api/me/claims/summary",
+    response_model=ClaimQuotaResponse,
+    tags=["Claims & Status"],
+)
+def get_my_claim_summary(resident: UserRecord = Depends(require_resident)):
+    return {
+        "active_count": service.count_active_claims(storage.list_claims(), resident.id),
+        "max_active_claims": service.MAX_ACTIVE_CLAIMS,
+    }
+
+
+@app.get(
+    "/api/me/claims",
+    response_model=list[MyClaimResponse],
+    tags=["Claims & Status"],
+)
+def get_my_claims(resident: UserRecord = Depends(require_resident)):
+    claims = storage.list_claims()
+    items_by_id = {item.id: item for item in storage.list_items()}
+    logs_by_item = {}
+    for log in storage.list_logs():
+        if log.item_id is not None:
+            logs_by_item.setdefault(log.item_id, []).append(log)
+    attempts_by_key = {
+        (attempt.item_id, attempt.claimant_id): attempt
+        for attempt in storage.list_claim_attempts()
+    }
+
+    resident_claims = sorted(
+        (claim for claim in claims if claim.claimant_id == resident.id),
+        key=lambda claim: claim.created_at,
+        reverse=True,
+    )
+    response = []
+    for claim in resident_claims:
+        item = items_by_id.get(claim.item_id)
+        if item is None:
+            continue
+
+        item_status = _enum_value(item.status)
+        category = _enum_value(item.category)
+        attempt = attempts_by_key.get((item.id, resident.id))
+        outcome, outcome_label, locked_for_me = _my_claim_outcome(
+            claim,
+            item,
+            resident.id,
+            logs_by_item.get(item.id, []),
+            attempt,
+        )
+        claim_status = _enum_value(claim.status)
+        can_cancel = (
+            claim_status == ClaimStatus.PENDING.value
+            and item_status in {
+                ItemStatus.PENDING_REVIEW.value,
+                ItemStatus.PENDING_PICKUP.value,
+            }
+        )
+        can_reclaim = (
+            claim_status == ClaimStatus.REJECTED.value
+            and item_status == ItemStatus.STORED.value
+            and not locked_for_me
+        )
+
+        response.append(
+            MyClaimResponse(
+                claim_id=claim.id,
+                item_id=item.id,
+                item_name=item.name,
+                item_category=category,
+                item_location=item.location,
+                item_found_date=item.found_date,
+                item_image_url=None if category == ItemCategory.DOCUMENT.value else item.image_url,
+                item_status=item_status,
+                note=claim.note,
+                claim_status=claim_status,
+                outcome=outcome,
+                outcome_label=outcome_label,
+                can_cancel=can_cancel,
+                can_reclaim=can_reclaim,
+                locked_for_me=locked_for_me,
+                created_at=claim.created_at,
+                reviewed_at=claim.reviewed_at,
+            )
+        )
+    return response
+
+
 @app.post("/api/logout", tags=["Auth"])
 def logout(
     credentials: Optional[HTTPAuthorizationCredentials] = Depends(bearer_scheme),
@@ -194,16 +361,36 @@ def list_items(
     category: Optional[ItemCategory] = None,
     status: Optional[ItemStatus] = None,
     keyword: Optional[str] = None,
-    _user: UserRecord = Depends(get_current_user),
+    user: UserRecord = Depends(get_current_user),
 ):
     clean_keyword = keyword.strip() if keyword and keyword.strip() else None
+    locked_item_ids = set()
+    claimed_item_ids = set()
+    if user.role == UserRole.RESIDENT:
+        locked_item_ids = {
+            attempt.item_id
+            for attempt in storage.list_claim_attempts(claimant_id=user.id)
+            if service.is_attempt_locked(attempt)
+        }
+        claimed_item_ids = {
+            claim.item_id
+            for claim in storage.list_claims()
+            if claim.status == ClaimStatus.PENDING and claim.claimant_id == user.id
+        }
     items = service.filter_items(
         storage.list_items(),
         category=category.value if category else None,
         status=status.value if status else None,
         keyword=clean_keyword,
     )
-    return [serialize_item(item) for item in items]
+    return [
+        serialize_item(
+            item,
+            locked_for_me=item["id"] in locked_item_ids,
+            claimed_by_me=item["id"] in claimed_item_ids,
+        )
+        for item in items
+    ]
 
 
 # 注意：/overdue 必須寫在 /{item_id} 之前，避免 overdue 被當成整數 ID
@@ -213,11 +400,25 @@ def list_overdue_items(_admin: UserRecord = Depends(require_admin)):
 
 
 @app.get("/api/items/{item_id}", response_model=ItemResponse, tags=["Items"])
-def get_item(item_id: int, _user: UserRecord = Depends(get_current_user)):
+def get_item(item_id: int, user: UserRecord = Depends(get_current_user)):
     item = storage.get_item(item_id)
     if item is None:
         raise HTTPException(status_code=404, detail="找不到這筆物品紀錄")
-    return serialize_item(item)
+    locked_for_me = False
+    claimed_by_me = False
+    if user.role == UserRole.RESIDENT:
+        locked_for_me = service.is_attempt_locked(
+            storage.get_claim_attempt(item_id, user.id)
+        )
+        claimed_by_me = any(
+            claim.status == ClaimStatus.PENDING and claim.claimant_id == user.id
+            for claim in storage.list_claims(item_id)
+        )
+    return serialize_item(
+        item,
+        locked_for_me=locked_for_me,
+        claimed_by_me=claimed_by_me,
+    )
 
 
 @app.post("/api/items", response_model=ItemResponse, status_code=201, tags=["Items"])
@@ -299,7 +500,11 @@ def delete_item(item_id: int, admin: UserRecord = Depends(require_admin)):
     if item is None:
         raise HTTPException(status_code=404, detail="找不到這筆物品紀錄")
 
-    service.check_deletable(item, storage.list_claims(item_id))
+    service.check_deletable(
+        item,
+        storage.list_claims(item_id),
+        storage.list_claim_attempts(item_id=item_id),
+    )
     storage.delete_item(item_id)
     storage.add_log(
         ActionLogCreate(
@@ -323,8 +528,26 @@ def submit_claim(
     if item is None:
         raise HTTPException(status_code=404, detail="找不到這筆物品紀錄")
 
-    result = service.submit_claim(item, payload, resident.id, storage.list_claims())
-    updated_item = storage.update_item(item_id, result.item_changes)
+    attempt = storage.get_claim_attempt(item_id, resident.id)
+    result = service.submit_claim(
+        item,
+        payload,
+        resident.id,
+        storage.list_claims(),
+        attempt=attempt,
+    )
+    updated_item = (
+        storage.update_item(item_id, result.item_changes)
+        if result.item_changes
+        else item
+    )
+    if result.attempt_changes is not None:
+        storage.upsert_claim_attempt(
+            item_id,
+            resident.id,
+            wrong_count=result.attempt_changes[service.WRONG_COUNT],
+            locked=result.attempt_changes["locked"],
+        )
     saved = storage.create_claim(result.claim)
 
     if not result.ok:
@@ -333,7 +556,12 @@ def submit_claim(
             ActionLogCreate(
                 actor_id=resident.id,
                 item_id=item_id,
-                action="claim_failed",
+                action=(
+                    "claim_locked"
+                    if result.attempt_changes
+                    and result.attempt_changes.get("locked") is True
+                    else "claim_failed"
+                ),
                 detail=result.message,
             )
         )
@@ -349,8 +577,48 @@ def submit_claim(
     )
     return {
         "message": result.message,
-        "item": serialize_item(updated_item),
+        "item": serialize_item(updated_item, claimed_by_me=True),
         "claim": saved.model_dump(),
+    }
+
+
+@app.post(
+    "/api/items/{item_id}/claims/cancel",
+    response_model=ClaimActionResponse,
+    tags=["Claims & Status"],
+)
+def cancel_item_claim(
+    item_id: int,
+    resident: UserRecord = Depends(require_resident),
+):
+    item = storage.get_item(item_id)
+    if item is None:
+        raise HTTPException(status_code=404, detail="找不到這筆物品紀錄")
+
+    item_changes, pending_claim_id = service.cancel_claim(
+        item,
+        storage.list_claims(item_id),
+        resident.id,
+    )
+    updated_item = storage.update_item(item_id, item_changes)
+    updated_claim = storage.update_claim_status(
+        pending_claim_id, service.CLAIM_REJECTED
+    )
+    if updated_item is None or updated_claim is None:
+        raise HTTPException(status_code=404, detail="找不到進行中的認領紀錄")
+
+    storage.add_log(
+        ActionLogCreate(
+            actor_id=resident.id,
+            item_id=item_id,
+            action="cancel_claim",
+            detail="住戶自行取消認領申請，物品退回保管中",
+        )
+    )
+    return {
+        "message": "已取消認領申請，物品已恢復為保管中",
+        "item": serialize_item(updated_item, claimed_by_me=False),
+        "claim": updated_claim.model_dump(),
     }
 
 
@@ -397,5 +665,55 @@ def list_item_logs(item_id: int, _admin: UserRecord = Depends(require_admin)):
     return [log.model_dump() for log in storage.list_logs(item_id)]
 
 
+@app.get(
+    "/api/items/{item_id}/attempts",
+    response_model=list[ClaimAttemptRecord],
+    tags=["Claims & Status"],
+)
+def list_item_attempts(item_id: int, _admin: UserRecord = Depends(require_admin)):
+    if storage.get_item(item_id) is None:
+        raise HTTPException(status_code=404, detail="找不到這筆物品紀錄")
+    return storage.list_claim_attempts(item_id=item_id)
+
+
+@app.post(
+    "/api/items/{item_id}/attempts/{claimant_id}/unlock",
+    response_model=ClaimAttemptRecord,
+    tags=["Claims & Status"],
+)
+def unlock_item_attempt(
+    item_id: int,
+    claimant_id: int,
+    admin: UserRecord = Depends(require_admin),
+):
+    if storage.get_item(item_id) is None:
+        raise HTTPException(status_code=404, detail="找不到這筆物品紀錄")
+    attempt = storage.get_claim_attempt(item_id, claimant_id)
+    if attempt is None:
+        raise HTTPException(status_code=404, detail="找不到這筆住戶認領嘗試紀錄")
+    if attempt.wrong_count == 0 and attempt.locked_at is None:
+        raise HTTPException(status_code=409, detail="此住戶目前沒有待解除的認領鎖定")
+
+    reset_attempt = storage.reset_claim_attempt(item_id, claimant_id)
+    if reset_attempt is None:
+        raise HTTPException(status_code=404, detail="找不到這筆住戶認領嘗試紀錄")
+
+    identity = attempt.username or f"claimant_id={claimant_id}"
+    if attempt.unit:
+        identity += f"（戶號 {attempt.unit}）"
+    storage.add_log(
+        ActionLogCreate(
+            actor_id=admin.id,
+            item_id=item_id,
+            action="unlock_claim_attempt",
+            detail=(
+                f"解除 {identity} 對物品 #{item_id} 的認領鎖定；"
+                f"原錯誤次數 {attempt.wrong_count}"
+            ),
+        )
+    )
+    return reset_attempt
+
+
 if __name__ == "__main__":
-    uvicorn.run("main:app", host="127.0.0.1", port=8000, reload=True)
+    uvicorn.run("main:app", host="0.0.0.0", port=8000, reload=True)

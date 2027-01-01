@@ -6,6 +6,8 @@ storage.py 回傳的 ItemRecord、ClaimRecord 可以直接傳進來，不必先�
 """
     
 import hashlib
+import hmac
+import os
 import re
 import unicodedata
 from abc import ABC, abstractmethod
@@ -18,6 +20,8 @@ MAX_WRONG = 3            # 證件末 4 碼連錯幾次就鎖定
 MAX_ACTIVE_CLAIMS = 2    # 每戶同時最多幾筆進行中的認領
 MAX_LOST_DAYS = 30       # 遺失日最多可以比拾獲日早幾天
 MAX_DETAIL_LENGTH = 500  # 特徵細節的字數上限
+HMAC_KEY = os.environ.get("LOST_FOUND_HMAC_KEY", "dev-local-hmac-key-change-in-prod")
+HMAC_ANSWER_PREFIX = "hmac_sha256$"
 
 # ---------- 欄位名稱與狀態（與 models.py 相同，改名時兩邊要一起改） ----------
 FOUND_DATE = "found_date"          # items 欄位：拾獲日
@@ -67,6 +71,7 @@ class ClaimResult:
     message: str
     item_changes: dict          # 交給 storage.update_item()
     claim: dict | None = None   # 交給 storage.create_claim()，由 submit_claim() 填入
+    attempt_changes: dict | None = None
 
 
 # ---------- 小工具 ----------
@@ -75,6 +80,13 @@ def to_dict(record) -> dict:
     data = record if isinstance(record, dict) else record.model_dump()
     return {key: value.value if isinstance(value, Enum) else value
             for key, value in data.items()}
+
+
+def is_attempt_locked(attempt) -> bool:
+    if attempt is None:
+        return False
+    data = to_dict(attempt)
+    return data.get("locked_at") is not None or data.get(WRONG_COUNT, 0) >= MAX_WRONG
 
 
 def to_date(value) -> date:
@@ -98,12 +110,17 @@ def clean_last4(text) -> str:
 
 
 def hash_answer(text) -> str:
-    """把末 4 碼轉成 SHA-256 雜湊，資料庫不存原文。
+    """把末 4 碼轉成 HMAC-SHA256，資料庫不存原文。
 
-    開頭的「sha256$」要和 storage.hash_answer() 一致：
-    storage 看到這個開頭，才知道已經雜湊過，不會再雜湊一次。
+    storage 看到共同前綴，便知道答案已雜湊，不會再雜湊一次。
     """
-    return "sha256$" + hashlib.sha256(clean_last4(text).encode()).hexdigest()
+    normalized = clean_last4(text)
+    digest = hmac.new(
+        HMAC_KEY.encode("utf-8"),
+        normalized.encode("utf-8"),
+        hashlib.sha256,
+    ).hexdigest()
+    return HMAC_ANSWER_PREFIX + digest
 
 
 def check_lost_date(item: dict, claim: dict) -> None:
@@ -129,7 +146,7 @@ class ItemStrategy(ABC):
         """認領通過後，物品要進入的狀態。"""
 
     @abstractmethod
-    def verify(self, item: dict, claim: dict) -> ClaimResult:
+    def verify(self, item: dict, claim: dict, attempt=None) -> ClaimResult:
         """檢查住戶填寫的認領資料。"""
 
 
@@ -140,22 +157,41 @@ class IdCardStrategy(ItemStrategy):
     photo_rule = "禁止上傳公開照片，避免個資外洩"
 
     def next_status(self):
-        return PENDING_PICKUP
+        return PENDING_REVIEW
 
     def prepare_answer(self, answer):
         return hash_answer(answer)  # 證件末 4 碼只存雜湊
 
-    def verify(self, item, claim):
-        if hash_answer(claim.get("verification_answer")) == item["verification_answer"]:
-            return ClaimResult(True, 200, "驗證成功，請攜帶本人證件到管理室領取",
-                               {"status": self.next_status(), WRONG_COUNT: 0})
+    def verify(self, item, claim, attempt=None):
+        expected = item.get("verification_answer")
+        actual = hash_answer(claim.get("verification_answer"))
+        if isinstance(expected, str) and hmac.compare_digest(actual, expected):
+            attempt_changes = None if attempt is None else {WRONG_COUNT: 0, "locked": False}
+            return ClaimResult(
+                True,
+                200,
+                "認領申請已送出，請等待管理員審核；審核通過後，請攜帶本人證件至管理室核對領取",
+                {"status": self.next_status(), WRONG_COUNT: 0},
+                attempt_changes=attempt_changes,
+            )
 
-        wrong = item[WRONG_COUNT] + 1
+        current_wrong = to_dict(attempt).get(WRONG_COUNT, 0) if attempt is not None else 0
+        wrong = current_wrong + 1
         if wrong >= MAX_WRONG:
-            return ClaimResult(False, 409, f"已連續答錯 {MAX_WRONG} 次，物品已鎖定，請洽管理室",
-                               {"status": LOCKED, WRONG_COUNT: wrong})
-        return ClaimResult(False, 400, f"末 4 碼不正確，還可以再試 {MAX_WRONG - wrong} 次",
-                           {WRONG_COUNT: wrong})
+            return ClaimResult(
+                False,
+                409,
+                f"已連續答錯 {MAX_WRONG} 次，此帳號已鎖定此物品，不影響其他住戶，請洽管理室解除鎖定",
+                {},
+                attempt_changes={WRONG_COUNT: wrong, "locked": True},
+            )
+        return ClaimResult(
+            False,
+            400,
+            f"末 4 碼不正確，還可以再試 {MAX_WRONG - wrong} 次",
+            {},
+            attempt_changes={WRONG_COUNT: wrong, "locked": False},
+        )
 
 
 class ValuableStrategy(ItemStrategy):
@@ -167,11 +203,11 @@ class ValuableStrategy(ItemStrategy):
     def next_status(self):
         return PENDING_REVIEW
 
-    def verify(self, item, claim):
+    def verify(self, item, claim, attempt=None):
         check_lost_date(item, claim)
         if not (claim.get("detail") or "").strip():
             raise RuleError(400, "請填寫物品的特徵細節")
-        return ClaimResult(True, 200, "已送出，請到管理室由管理員現場審核",
+        return ClaimResult(True, 200, "認領申請已送出，請等待管理員審核；審核通過後，請攜帶本人證件至管理室核對領取",
                            {"status": self.next_status()})
 
 
@@ -182,11 +218,11 @@ class GeneralStrategy(ItemStrategy):
     photo_rule = "可直接拍照上架"
 
     def next_status(self):
-        return PENDING_PICKUP
+        return PENDING_REVIEW
 
-    def verify(self, item, claim):
+    def verify(self, item, claim, attempt=None):
         check_lost_date(item, claim)
-        return ClaimResult(True, 200, "登記完成，請到管理室核對戶號後領取",
+        return ClaimResult(True, 200, "認領申請已送出，請等待管理員審核；審核通過後，請攜帶本人證件至管理室核對領取",
                            {"status": self.next_status()})
 
 
@@ -244,19 +280,21 @@ def claim_note(claim: dict) -> str | None:
     return "；".join(parts) or None
 
 
-def submit_claim(item, claim, claimant_id: int, all_claims: list) -> ClaimResult:
+def submit_claim(item, claim, claimant_id: int, all_claims: list, attempt=None) -> ClaimResult:
     """住戶認領。claimant_id 必須取自登入帳號，不可由使用者自行填寫。"""
     item, claim = to_dict(item), to_dict(claim)
     if item["status"] == LOCKED:
         raise RuleError(409, "這件物品已鎖定，請洽管理室")
     if item["status"] != STORED:
         raise RuleError(409, "這件物品目前無法認領")
+    if is_attempt_locked(attempt):
+        raise RuleError(409, "您已因多次答錯被鎖定此物品，請洽管理室解除鎖定")
     if count_active_claims(all_claims, claimant_id) >= MAX_ACTIVE_CLAIMS:
         raise RuleError(409, f"每戶同時最多 {MAX_ACTIVE_CLAIMS} 筆進行中的認領")
     if len(claim.get("detail") or "") > MAX_DETAIL_LENGTH:
         raise RuleError(400, f"特徵細節最多 {MAX_DETAIL_LENGTH} 字")
 
-    result = get_strategy(item["category"]).verify(item, claim)
+    result = get_strategy(item["category"]).verify(item, claim, attempt=attempt)
     # 不保存住戶輸入的末 4 碼，只留下是否通過的紀錄
     result.claim = {"item_id": item["id"], "claimant_id": claimant_id, "note": claim_note(claim)}
     return result
@@ -283,9 +321,22 @@ def find_pending_claim(item_claims: list) -> dict | None:
     return next((c for c in map(to_dict, item_claims) if c["status"] == CLAIM_PENDING), None)
 
 
-def check_deletable(item, item_claims: list) -> None:
+def cancel_claim(item, item_claims: list, claimant_id: int) -> tuple[dict, int]:
+    """取消本人仍在審核中的認領，並將物品退回保管中。"""
+    item = to_dict(item)
+    if item["status"] not in {PENDING_REVIEW, PENDING_PICKUP}:
+        raise RuleError(409, "這件物品目前沒有可取消的認領申請")
+    pending = find_pending_claim(item_claims)
+    if pending is None:
+        raise RuleError(409, "找不到進行中的認領紀錄")
+    if pending["claimant_id"] != claimant_id:
+        raise RuleError(403, "您只能取消自己送出的認領申請")
+    return {"status": STORED, WRONG_COUNT: 0}, pending["id"]
+
+
+def check_deletable(item, item_claims: list, item_attempts=None) -> None:
     """只有還沒人認領過的誤建紀錄可以刪除。"""
-    if to_dict(item)["status"] != STORED or item_claims:
+    if to_dict(item)["status"] != STORED or item_claims or item_attempts:
         raise RuleError(409, "已有認領紀錄或已結案，不能刪除")
 
 

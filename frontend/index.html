@@ -25,25 +25,71 @@
   <div id="toast-region" class="toast-region" aria-live="polite"></div>
 
   <header id="app-header" class="app-header">
-    <div class="brand">
-      <img class="brand-mark" src="./assets/logo.png" alt="智慧社區失物招領 Logo">
-      <div>
-        <h1>智慧社區失物招領</h1>
-        <p>社區管理與住戶認領平台</p>
+    <nav class="app-nav" aria-label="主要導覽">
+      <a id="home-nav-button" class="brand brand-home" href="#home-section" data-page="home">
+        <img class="brand-mark" src="./assets/logo.png" alt="智慧社區失物招領 Logo">
+        <div>
+          <h1>智慧社區失物招領</h1>
+          <p>社區管理與住戶認領平台</p>
+        </div>
+      </a>
+      <div class="nav-links">
+        <button id="home-nav-link" class="nav-button" type="button" data-page="home">首頁</button>
+        <button id="items-nav-button" class="nav-button" type="button" data-page="items">失物清單</button>
+        <button id="my-claims-nav-button" class="nav-button resident-only" type="button" data-page="my-claims" hidden>
+          我的認領 <span id="my-claims-count-badge" class="nav-count-badge" hidden></span>
+        </button>
+        <button id="management-nav-button" class="nav-button admin-only" type="button" data-page="management" hidden>管理作業</button>
       </div>
-    </div>
-    <div id="session-panel" class="session-panel" hidden>
-      <div class="session-user">
-        <strong id="session-name"></strong>
-        <span id="session-unit"></span>
-        <span id="session-role" class="role-tag"></span>
+      <div id="session-panel" class="session-panel">
+        <div class="session-user">
+          <strong id="session-name">訪客</strong>
+          <span id="session-unit" hidden></span>
+          <span id="session-role" class="role-tag" hidden></span>
+        </div>
+        <button id="login-nav-button" class="button button-secondary" type="button" data-page="login">登入</button>
+        <button id="logout-button" class="button button-secondary" type="button" hidden>登出</button>
       </div>
-      <button id="logout-button" class="button button-secondary" type="button">登出</button>
-    </div>
+    </nav>
   </header>
 
   <main class="container">
-    <section id="login-section" class="panel login-panel">
+    <section id="home-section" class="page-section home-section">
+      <div class="home-hero">
+        <p class="eyebrow">社區服務・安心認領</p>
+        <h2>讓每件遺失物，都有回家的機會</h2>
+        <p>查看社區失物、了解保管方式，或登入後查詢與認領物品。</p>
+        <div class="home-shortcuts">
+          <button id="home-items-button" class="button button-primary" type="button" data-page="items">瀏覽失物清單</button>
+          <button id="home-login-button" class="button button-secondary guest-only" type="button" data-page="login">登入帳號</button>
+          <button id="home-management-button" class="button button-secondary admin-only" type="button" data-page="management" hidden>管理作業</button>
+        </div>
+      </div>
+      <section class="retention-section" aria-labelledby="retention-heading">
+        <p class="eyebrow">保管與認領方式</p>
+        <h2 id="retention-heading">不同物品，採用不同保管方式</h2>
+        <div class="retention-grid">
+          <article class="retention-card">
+            <h3>證件／票卡</h3>
+            <p class="retention-days">保管 3 天</p>
+            <p>禁止公開照片；認領需驗證末 4 碼，送出後待管理員審核，請攜帶本人證件至管理室核對領取。</p>
+          </article>
+          <article class="retention-card">
+            <h3>3C／貴重品</h3>
+            <p class="retention-days">保管 7 天</p>
+            <p>照片只拍外觀輪廓；認領填寫遺失日期與特徵細節，送出後待管理員審核。</p>
+          </article>
+          <article class="retention-card">
+            <h3>一般雜物</h3>
+            <p class="retention-days">保管 14 天</p>
+            <p>可公開照片；認領填寫遺失日期，送出後待管理員審核。</p>
+          </article>
+        </div>
+        <p class="law-note">以上為社區自訂短期代管天數（依風險分級，非民法硬性規定）；逾期未領將造冊移交鄰近派出所，由警方依法公告招領（參照民法第 803～807 條）。</p>
+      </section>
+    </section>
+
+    <section id="login-section" class="page-section panel login-panel" hidden>
       <div>
         <p class="eyebrow">社區失物招領系統</p>
         <h2>登入系統</h2>
@@ -67,13 +113,18 @@
       </div>
     </section>
 
-    <section id="app-section" hidden>
+    <section id="app-section" class="page-section" hidden>
       <div class="toolbar">
         <div>
-          <p class="eyebrow">失物清冊</p>
-          <h2>物品列表</h2>
+          <p id="items-page-eyebrow" class="eyebrow">失物清冊</p>
+          <h2 id="items-page-title">物品列表</h2>
         </div>
-        <button id="open-create-button" class="button button-primary admin-only" type="button">新增失物上架</button>
+      </div>
+
+      <div id="claim-quota-panel" class="claim-quota-panel" role="status" aria-live="polite" hidden>
+        <strong id="claim-quota-count"></strong>
+        <span id="claim-quota-message"></span>
+        <button id="manage-my-claims-button" class="button button-secondary" type="button" data-page="my-claims">管理我的認領 →</button>
       </div>
 
       <section class="filter-panel" aria-label="失物篩選">
@@ -90,12 +141,10 @@
           狀態
           <select id="status-filter">
             <option value="">全部狀態</option>
-            <option value="stored">保管中 stored</option>
-            <option value="pending_review">待審核 pending_review</option>
-            <option value="pending_pickup">待領取 pending_pickup</option>
-            <option value="locked">已鎖定 locked</option>
-            <option value="claimed">已領回 claimed</option>
-            <option value="closed">已結案 closed</option>
+            <option value="stored">保管中</option>
+            <option value="pending_review">待管理員審核</option>
+            <option value="claimed">已領回</option>
+            <option value="closed">已移交警局</option>
           </select>
         </label>
         <label class="search-field">
@@ -108,13 +157,56 @@
         </label>
       </section>
 
-      <div id="admin-create-panel" class="panel admin-panel admin-only" hidden>
+      <div id="items-list" class="items-grid"></div>
+    </section>
+
+    <section id="my-claims-section" class="page-section my-claims-section" hidden>
+      <header class="my-claims-header panel">
+        <div>
+          <p class="eyebrow">住戶服務</p>
+          <h2>我的認領</h2>
+        </div>
+        <div id="my-claims-quota-panel" class="my-claims-quota" role="status" aria-live="polite">
+          <strong id="my-claims-quota-count">進行中認領：載入中</strong>
+          <span id="my-claims-quota-message"></span>
+        </div>
+      </header>
+      <div class="my-claims-tabs" role="tablist" aria-label="認領紀錄狀態">
+        <button class="my-claims-tab is-active" type="button" role="tab" aria-selected="true" data-claim-filter="all">
+          全部 <span id="my-claims-tab-all-count" class="tab-count">0</span>
+        </button>
+        <button class="my-claims-tab" type="button" role="tab" aria-selected="false" data-claim-filter="pending">
+          進行中 <span id="my-claims-tab-pending-count" class="tab-count">0</span>
+        </button>
+        <button class="my-claims-tab" type="button" role="tab" aria-selected="false" data-claim-filter="approved">
+          已領回 <span id="my-claims-tab-approved-count" class="tab-count">0</span>
+        </button>
+        <button class="my-claims-tab" type="button" role="tab" aria-selected="false" data-claim-filter="rejected">
+          已取消／未通過 <span id="my-claims-tab-rejected-count" class="tab-count">0</span>
+        </button>
+      </div>
+      <div id="my-claims-list" class="my-claims-list" aria-live="polite"></div>
+    </section>
+
+    <section id="management-section" class="page-section" hidden>
+      <div id="management-dashboard" class="panel management-dashboard">
+        <p class="eyebrow">管理員操作</p>
+        <h2>管理作業</h2>
+        <p class="muted">選擇上架物品、查看逾期清單，或進入審核、紀錄與狀態處理清單。</p>
+        <div class="management-shortcuts">
+          <button id="open-create-button" class="button button-primary" type="button">新增失物上架</button>
+          <button id="manager-overdue-button" class="button button-secondary" type="button">逾期清單</button>
+          <button id="manager-review-button" class="button button-secondary" type="button">審核／紀錄／狀態處理</button>
+        </div>
+      </div>
+
+      <div id="admin-create-panel" class="panel admin-panel" hidden>
         <div class="panel-heading">
           <div>
             <p class="eyebrow">管理員操作</p>
             <h3>新增失物上架</h3>
           </div>
-          <button id="close-create-button" class="icon-button" type="button" aria-label="收合表單">×</button>
+          <button id="close-create-button" class="icon-button" type="button" aria-label="返回管理作業">×</button>
         </div>
         <form id="create-item-form" class="create-grid">
           <label>
@@ -152,6 +244,7 @@
           <div id="create-photo-field" class="photo-upload wide-field">
             <strong>照片規則</strong>
             <p id="create-photo-rule"></p>
+            <p class="photo-guidance">公開照片請勿拍到辨識細節（如底部刻字、刮痕、證號）。</p>
             <div class="photo-actions">
               <button id="field-camera-button" class="button button-primary" type="button">📷 現場拍照</button>
               <button id="field-gallery-button" class="button button-secondary" type="button">📁 選擇照片／相簿</button>
@@ -177,9 +270,7 @@
             <button id="create-submit-button" class="button button-primary" type="submit">確認上架</button>
           </div>
         </form>
-      </section>
-
-      <div id="items-list" class="items-grid"></div>
+      </div>
     </section>
   </main>
 
@@ -202,6 +293,53 @@
         <button class="button button-primary" type="submit">送出認領</button>
       </div>
     </form>
+  </dialog>
+
+  <dialog id="item-details-dialog" class="modal">
+    <div class="modal-header item-details-header">
+      <div>
+        <p class="eyebrow">物品詳情</p>
+        <h3 id="item-details-name"></h3>
+      </div>
+      <button id="close-item-details-button" class="icon-button" type="button" aria-label="關閉">×</button>
+    </div>
+    <dl id="item-details-content" class="item-details-content"></dl>
+  </dialog>
+
+  <dialog id="item-claims-dialog" class="modal admin-only" hidden>
+    <div class="modal-header item-details-header">
+      <div>
+        <p class="eyebrow">管理員審核依據</p>
+        <h3 id="item-claims-name"></h3>
+      </div>
+      <button id="close-item-claims-button" class="icon-button" type="button" aria-label="關閉">×</button>
+    </div>
+    <div id="item-claims-content" class="claim-review-content" aria-live="polite"></div>
+  </dialog>
+
+  <dialog id="item-logs-dialog" class="modal" hidden>
+    <div class="modal-header item-details-header">
+      <div>
+        <p class="eyebrow">管理員紀錄</p>
+        <h3 id="item-logs-name"></h3>
+      </div>
+      <div class="modal-header-actions">
+        <button id="open-item-attempts-from-logs-button" class="button button-secondary" type="button">嘗試／鎖定紀錄</button>
+        <button id="close-item-logs-button" class="icon-button" type="button" aria-label="關閉">×</button>
+      </div>
+    </div>
+    <div id="item-logs-content" class="item-logs-content" aria-live="polite"></div>
+  </dialog>
+
+  <dialog id="item-attempts-dialog" class="modal admin-only" hidden>
+    <div class="modal-header item-details-header">
+      <div>
+        <p class="eyebrow">管理員認領安全</p>
+        <h3 id="item-attempts-name"></h3>
+      </div>
+      <button id="close-item-attempts-button" class="icon-button" type="button" aria-label="關閉">×</button>
+    </div>
+    <div id="item-attempts-list" class="attempt-record-list" aria-live="polite"></div>
   </dialog>
 
   <script type="module" src="./js/main.js"></script>

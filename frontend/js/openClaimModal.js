@@ -12,9 +12,9 @@ export function openClaimModal(item, user) {
   if (item.category === "document") {
     fields.innerHTML = `
       <label>證件／卡號末 4 碼
-        <input name="verification_answer" minlength="4" maxlength="4" pattern="[0-9A-Za-z]{4}" required placeholder="例如 1234">
+        <input name="verification_answer" minlength="4" maxlength="4" pattern="[0-9A-Za-z０-９Ａ-Ｚａ-ｚ]{4}" required placeholder="例如 1234">
       </label>
-      <p class="claim-hint">輸入錯誤達 3 次將自動鎖定物品。</p>`;
+      <p class="claim-hint">輸入末 4 碼（全形／小寫皆可），連錯 3 次將鎖定您的帳號（不影響其他住戶）。</p>`;
   } else if (item.category === "valuable") {
     fields.innerHTML = `
       <label>遺失日期
@@ -23,13 +23,16 @@ export function openClaimModal(item, user) {
       <label>特徵細節
         <textarea name="detail" maxlength="500" rows="3" required placeholder="描述外觀、配件、刻印或辨識特徵"></textarea>
       </label>
-      <p class="claim-hint">送出後將由管理員現場終審。</p>`;
+      <p class="claim-hint">填寫遺失日期與非照片可見特徵細節，送出後由管理員核對審核。</p>`;
   } else {
     fields.innerHTML = `
       <label>遺失日期
         <input name="lost_date" type="date" required>
       </label>
-      <p class="claim-hint">將直接帶入目前登入戶號登記，請至管理室現場核對領取。</p>`;
+      <label>補充特徵（選填）
+        <textarea name="detail" maxlength="500" rows="3" placeholder="可補充照片看不到的辨識特徵"></textarea>
+      </label>
+      <p class="claim-hint">填寫遺失日期（若有非照片可見特徵可一併補充），送出後由管理員審核。</p>`;
   }
 
   const lostDate = fields.querySelector('input[name="lost_date"]');
